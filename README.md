@@ -8,6 +8,7 @@
 - Django Admin 管理入口；
 - Docker 与 PostgreSQL/SQLite 双模式配置。
 - OIDC 登录/回调骨架（Authlib）。
+- `authenticate`/`join`/`hasJoined` 基础限流与审计日志。
 
 ## 1. 本地开发
 
@@ -33,10 +34,29 @@ python manage.py runserver
 
 ## 2. Docker 启动
 
+开发模式：
+
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+生产模式（Gunicorn + Nginx）：
+
+```bash
+cp .env.example .env
+# 建议生产环境修改：
+# DJANGO_DEBUG=false
+# DB_ENGINE=postgres
+mkdir -p logs/web logs/nginx
+docker compose -f docker-compose.prod.yml up --build -d
+```
+
+生产模式说明：
+- Nginx 对外端口：`80`
+- 健康检查：`GET /api/healthz`
+- Gunicorn 日志：`logs/web/access.log`、`logs/web/error.log`
+- Nginx 日志：`logs/nginx/access.log`、`logs/nginx/error.log`
 
 ## 3. 前端启动（React + MUI）
 
@@ -72,6 +92,7 @@ npm run dev
 - `POST /api/yggdrasil/signout`
 - `GET /api/yggdrasil/publickey`
 - `GET /.well-known/yggdrasil.json`
+- `GET /api/healthz`
 - `GET /api/profiles/me`
 - `PATCH /api/profiles/<uuid>/textures`
 - `POST /session/minecraft/join`（sessionserver 兼容）
@@ -103,19 +124,34 @@ OIDC_AUTO_CREATE_USER=true
 OIDC_LOGOUT_REDIRECT_URL=
 ```
 
-## 6. 下一步建议
+安全相关可选配置：
+
+```env
+RATE_YGG_AUTH=20/min
+RATE_YGG_JOIN=120/min
+RATE_YGG_HAS_JOINED=300/min
+SECURITY_AUDIT_LOG_LEVEL=INFO
+YGGDRASIL_TEXTURES_KEYS_DIR=
+YGGDRASIL_TEXTURES_ACTIVE_KEY_ID=default
+YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS=
+```
+
+私钥轮换约定（推荐）：
+1. 将各版本私钥按 `<key_id>.pem` 放到 `YGGDRASIL_TEXTURES_KEYS_DIR`。
+2. 将 `YGGDRASIL_TEXTURES_ACTIVE_KEY_ID` 切到新 key（例如 `k2026`）。
+3. 将旧 key id 写入 `YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS`（例如 `k2025`）作为过渡窗口。
+4. 通过 `GET /api/yggdrasil/publickey` 校验当前 `keyId` 与 `previousPublicKeys` 输出。
+
+## 6. 下一阶段建议
 
 1. OIDC 完整闭环
-- 完善账户绑定策略、异常回调处理、登出与会话清理（当前为骨架实现）。
+- 当前已实现登录/回调/会话/登出基础流程；建议继续补齐 IdP 联动登出与账号解绑策略。
 
 2. 协议一致性补齐
 - 对齐 Mojang/Yggdrasil 错误码与响应细节，补充边界场景（空参数、过期 join、错误 profile）。
 
 3. 安全加固
-- 为 authenticate/join/hasJoined 增加限流与审计日志；完善私钥管理与轮换策略。
+- 已完成 `authenticate/join/hasJoined` 限流与审计日志，以及 textures 私钥轮换（active key + previous keys）能力。
 
 4. 生产部署模式
-- 补齐 gunicorn + nginx 生产 compose 与健康检查/日志落盘，并与开发 compose 分离。
-
-5. 前端最小可用页
-- 落地 React + MUI 登录页和角色纹理管理页，对接现有 API。
+- 已完成 `docker-compose.prod.yml`、`gunicorn + nginx`、`/api/healthz` 健康检查与日志落盘。

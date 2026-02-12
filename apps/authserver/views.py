@@ -1,3 +1,5 @@
+import logging
+
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.urls import reverse
@@ -20,7 +22,7 @@ from .services import (
     build_textures_properties,
     find_joined_profile,
     get_profile_by_uuid,
-    get_textures_public_key_pem,
+    get_textures_public_key_bundle,
     invalidate_token,
     issue_tokens,
     join_server,
@@ -29,6 +31,35 @@ from .services import (
     signout_user_tokens,
     validate_token,
 )
+
+
+security_audit_logger = logging.getLogger("security.audit")
+
+
+def _client_ip(request) -> str:
+    forwarded_for = (request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
+    if forwarded_for:
+        return forwarded_for.split(",")[0].strip()
+    return (request.META.get("REMOTE_ADDR") or "").strip()
+
+
+def _audit_event(request, level: str, event: str, **fields) -> None:
+    extra_parts = [
+        f"{key}={value}"
+        for key, value in fields.items()
+        if value not in (None, "", [])
+    ]
+    message = (
+        f"event={event} ip={_client_ip(request)} method={request.method} "
+        f"path={request.path}"
+    )
+    if extra_parts:
+        message = f"{message} {' '.join(extra_parts)}"
+
+    if level == "warning":
+        security_audit_logger.warning(message)
+    else:
+        security_audit_logger.info(message)
 
 
 def _get_or_create_profile(user) -> GameProfile:
@@ -64,10 +95,17 @@ def _ygg_error(
 class AuthenticateView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_scope = "ygg_auth"
 
     def post(self, request):
         serializer = AuthenticateSerializer(data=request.data)
         if not serializer.is_valid():
+            _audit_event(
+                request,
+                level="warning",
+                event="ygg_authenticate_failed",
+                reason="invalid_payload",
+            )
             return _ygg_error(
                 error="IllegalArgumentException",
                 message="Invalid request payload.",
@@ -80,6 +118,13 @@ class AuthenticateView(APIView):
             password=serializer.validated_data["password"],
         )
         if user is None:
+            _audit_event(
+                request,
+                level="warning",
+                event="ygg_authenticate_failed",
+                username=serializer.validated_data["username"],
+                reason="invalid_credentials",
+            )
             return _ygg_error(
                 error="ForbiddenOperationException",
                 message="Invalid credentials. Invalid username or password.",
@@ -102,16 +147,30 @@ class AuthenticateView(APIView):
         }
         if serializer.validated_data.get("requestUser"):
             payload["user"] = {"id": str(user.pk), "properties": []}
+        _audit_event(
+            request,
+            level="info",
+            event="ygg_authenticate_succeeded",
+            username=user.username,
+            profile_id=profile.uuid.hex,
+        )
         return Response(payload, status=status.HTTP_200_OK)
 
 
 class HasJoinedView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_scope = "ygg_has_joined"
 
     def get(self, request):
         serializer = HasJoinedSerializer(data=request.query_params)
         if not serializer.is_valid():
+            _audit_event(
+                request,
+                level="warning",
+                event="ygg_has_joined_failed",
+                reason="invalid_query",
+            )
             return Response({}, status=status.HTTP_204_NO_CONTENT)
 
         username = serializer.validated_data["username"]
@@ -121,16 +180,42 @@ class HasJoinedView(APIView):
                 client_token=serializer.validated_data.get("clientToken"),
             )
             if token_record is None or token_record.profile.name != username:
+                _audit_event(
+                    request,
+                    level="warning",
+                    event="ygg_has_joined_miss",
+                    username=username,
+                    mode="access_token",
+                    reason="token_or_profile_mismatch",
+                )
                 return Response({}, status=status.HTTP_204_NO_CONTENT)
             profile = token_record.profile
+            query_mode = "access_token"
         else:
             profile = find_joined_profile(
                 username=username,
                 server_id=serializer.validated_data["serverId"],
             )
             if profile is None:
+                _audit_event(
+                    request,
+                    level="warning",
+                    event="ygg_has_joined_miss",
+                    username=username,
+                    mode="server_id",
+                    reason="join_not_found_or_expired",
+                )
                 return Response({}, status=status.HTTP_204_NO_CONTENT)
+            query_mode = "server_id"
 
+        _audit_event(
+            request,
+            level="info",
+            event="ygg_has_joined_hit",
+            username=username,
+            profile_id=profile.uuid.hex,
+            mode=query_mode,
+        )
         return Response(
             {
                 "id": profile.uuid.hex,
@@ -219,10 +304,17 @@ class InvalidateView(APIView):
 class JoinView(APIView):
     authentication_classes = []
     permission_classes = []
+    throttle_scope = "ygg_join"
 
     def post(self, request):
         serializer = JoinSerializer(data=request.data)
         if not serializer.is_valid():
+            _audit_event(
+                request,
+                level="warning",
+                event="ygg_join_failed",
+                reason="invalid_payload",
+            )
             return _ygg_error(
                 error="IllegalArgumentException",
                 message="Invalid request payload.",
@@ -236,12 +328,27 @@ class JoinView(APIView):
             client_token=serializer.validated_data.get("clientToken"),
         )
         if not success:
+            _audit_event(
+                request,
+                level="warning",
+                event="ygg_join_failed",
+                selected_profile=serializer.validated_data["selectedProfile"],
+                server_id=serializer.validated_data["serverId"],
+                reason="invalid_token_or_profile",
+            )
             return _ygg_error(
                 error="ForbiddenOperationException",
                 message="Invalid token or profile.",
                 cause="InvalidProfileException",
                 http_status=status.HTTP_403_FORBIDDEN,
             )
+        _audit_event(
+            request,
+            level="info",
+            event="ygg_join_succeeded",
+            selected_profile=serializer.validated_data["selectedProfile"],
+            server_id=serializer.validated_data["serverId"],
+        )
         return Response({}, status=status.HTTP_204_NO_CONTENT)
 
 
@@ -305,8 +412,8 @@ class PublicKeyView(APIView):
     permission_classes = []
 
     def get(self, _request):
-        public_key = get_textures_public_key_pem()
-        if not public_key:
+        bundle = get_textures_public_key_bundle()
+        if not bundle["available"]:
             return Response(
                 {
                     "available": False,
@@ -315,14 +422,16 @@ class PublicKeyView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
-        return Response(
-            {
-                "available": True,
-                "algorithm": "SHA1withRSA",
-                "publicKey": public_key,
-            },
-            status=status.HTTP_200_OK,
-        )
+
+        payload = {
+            "available": True,
+            "algorithm": bundle["algorithm"],
+            "publicKey": bundle["publicKey"],
+            "keyId": bundle["keyId"],
+        }
+        if bundle["previousPublicKeys"]:
+            payload["previousPublicKeys"] = bundle["previousPublicKeys"]
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class WellKnownYggdrasilView(APIView):

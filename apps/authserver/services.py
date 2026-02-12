@@ -3,8 +3,11 @@ import secrets
 import uuid
 import base64
 import json
+import logging
+import re
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 from django.conf import settings
 from django.core import signing
@@ -14,6 +17,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
 from apps.accounts.models import GameProfile, YggdrasilToken
+
+security_audit_logger = logging.getLogger("security.audit")
+KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _hash_token(token: str) -> str:
@@ -173,43 +179,139 @@ def _encode_textures_value(payload: dict) -> str:
     return base64.b64encode(encoded).decode("ascii")
 
 
-def _load_signing_key():
-    pem = (settings.YGGDRASIL_TEXTURES_PRIVATE_KEY or "").strip()
-    path = (settings.YGGDRASIL_TEXTURES_PRIVATE_KEY_PATH or "").strip()
-    if not pem and path:
-        key_file = Path(path)
-        if key_file.exists():
-            pem = key_file.read_text(encoding="utf-8")
+def _load_private_key_from_pem(pem: str):
     if not pem:
         return None
     try:
         return serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
 
 
-def _sign_textures_value(value: str) -> str | None:
-    signing_key = _load_signing_key()
-    if signing_key is None:
-        return None
-    signature = signing_key.sign(
-        value.encode("utf-8"),
-        padding.PKCS1v15(),
-        hashes.SHA1(),
-    )
-    return base64.b64encode(signature).decode("ascii")
+def _read_key_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
-def get_textures_public_key_pem() -> str | None:
-    signing_key = _load_signing_key()
-    if signing_key is None:
+def _valid_key_id(key_id: str) -> bool:
+    return bool(KEY_ID_PATTERN.fullmatch(key_id))
+
+
+def _load_inline_or_path_signing_key():
+    pem = (settings.YGGDRASIL_TEXTURES_PRIVATE_KEY or "").strip()
+    path = (settings.YGGDRASIL_TEXTURES_PRIVATE_KEY_PATH or "").strip()
+    if not pem and path:
+        pem = _read_key_file(Path(path))
+    return _load_private_key_from_pem(pem)
+
+
+def _load_signing_key_by_id(key_id: str):
+    keys_dir = (settings.YGGDRASIL_TEXTURES_KEYS_DIR or "").strip()
+    if not keys_dir or not key_id or not _valid_key_id(key_id):
         return None
+    key_path = Path(keys_dir) / f"{key_id}.pem"
+    if not key_path.exists():
+        return None
+    return _load_private_key_from_pem(_read_key_file(key_path))
+
+
+def _active_signing_key_id() -> str:
+    return (settings.YGGDRASIL_TEXTURES_ACTIVE_KEY_ID or "").strip() or "default"
+
+
+def _load_active_signing_key() -> tuple[str | None, Any | None]:
+    active_key_id = _active_signing_key_id()
+
+    signing_key = _load_inline_or_path_signing_key()
+    if signing_key is not None:
+        return active_key_id, signing_key
+
+    signing_key = _load_signing_key_by_id(active_key_id)
+    if signing_key is not None:
+        return active_key_id, signing_key
+
+    return None, None
+
+
+def _load_previous_signing_keys(active_key_id: str | None) -> list[tuple[str, Any]]:
+    previous_keys: list[tuple[str, Any]] = []
+    seen: set[str] = set()
+    for raw_key_id in settings.YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS:
+        key_id = (raw_key_id or "").strip()
+        if not key_id or key_id == active_key_id or key_id in seen:
+            continue
+        seen.add(key_id)
+        signing_key = _load_signing_key_by_id(key_id)
+        if signing_key is not None:
+            previous_keys.append((key_id, signing_key))
+    return previous_keys
+
+
+def _public_key_pem(signing_key) -> str:
     public_key = signing_key.public_key()
     pem = public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )
     return pem.decode("utf-8")
+
+
+def _sign_textures_value(value: str) -> str | None:
+    active_key_id, signing_key = _load_active_signing_key()
+    if signing_key is None:
+        security_audit_logger.warning(
+            "event=ygg_textures_sign_skipped reason=missing_signing_key"
+        )
+        return None
+    try:
+        signature = signing_key.sign(
+            value.encode("utf-8"),
+            padding.PKCS1v15(),
+            hashes.SHA1(),
+        )
+    except Exception:
+        security_audit_logger.warning(
+            "event=ygg_textures_sign_failed key_id=%s reason=sign_error",
+            active_key_id or "",
+        )
+        return None
+    return base64.b64encode(signature).decode("ascii")
+
+
+def get_textures_public_key_pem() -> str | None:
+    _, signing_key = _load_active_signing_key()
+    if signing_key is None:
+        return None
+    return _public_key_pem(signing_key)
+
+
+def get_textures_public_key_bundle() -> dict[str, Any]:
+    active_key_id, active_signing_key = _load_active_signing_key()
+    if active_signing_key is None:
+        return {
+            "available": False,
+            "algorithm": "SHA1withRSA",
+            "publicKey": "",
+            "keyId": "",
+            "previousPublicKeys": [],
+        }
+
+    previous_public_keys = [
+        {
+            "keyId": key_id,
+            "publicKey": _public_key_pem(signing_key),
+        }
+        for key_id, signing_key in _load_previous_signing_keys(active_key_id)
+    ]
+    return {
+        "available": True,
+        "algorithm": "SHA1withRSA",
+        "publicKey": _public_key_pem(active_signing_key),
+        "keyId": active_key_id or "",
+        "previousPublicKeys": previous_public_keys,
+    }
 
 
 def build_textures_properties(profile: GameProfile, require_signature: bool = False) -> list[dict[str, str]]:

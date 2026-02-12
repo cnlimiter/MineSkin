@@ -126,6 +126,14 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.BasicAuthentication",
     ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "ygg_auth": os.getenv("RATE_YGG_AUTH", "20/min"),
+        "ygg_join": os.getenv("RATE_YGG_JOIN", "120/min"),
+        "ygg_has_joined": os.getenv("RATE_YGG_HAS_JOINED", "300/min"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -139,6 +147,9 @@ YGGDRASIL_JOIN_TTL_SECONDS = int(os.getenv("YGGDRASIL_JOIN_TTL_SECONDS", "300"))
 YGGDRASIL_TEXTURES_SIGN = env_bool("YGGDRASIL_TEXTURES_SIGN", False)
 YGGDRASIL_TEXTURES_PRIVATE_KEY = os.getenv("YGGDRASIL_TEXTURES_PRIVATE_KEY", "")
 YGGDRASIL_TEXTURES_PRIVATE_KEY_PATH = os.getenv("YGGDRASIL_TEXTURES_PRIVATE_KEY_PATH", "")
+YGGDRASIL_TEXTURES_KEYS_DIR = os.getenv("YGGDRASIL_TEXTURES_KEYS_DIR", "")
+YGGDRASIL_TEXTURES_ACTIVE_KEY_ID = os.getenv("YGGDRASIL_TEXTURES_ACTIVE_KEY_ID", "default")
+YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS = env_list("YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS", "")
 
 OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "")
 OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
@@ -155,3 +166,26 @@ OIDC_ALLOWED_REDIRECT_ORIGINS = env_list(
     "http://127.0.0.1:5173,http://localhost:5173",
 )
 PROJECT_VERSION = read_project_version("0.1.0")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        }
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "loggers": {
+        "security.audit": {
+            "handlers": ["console"],
+            "level": os.getenv("SECURITY_AUDIT_LOG_LEVEL", "INFO"),
+            "propagate": False,
+        },
+    },
+}
