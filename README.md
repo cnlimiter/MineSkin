@@ -83,7 +83,17 @@ OIDC_REDIRECT_URI=http://localhost:8000/api/oidc/callback
 
 ## 5. 下一步建议
 
-- 对接 OIDC 登录（Authlib）并把登录链路接入用户体系；
-- 增加 `/refresh` `/invalidate` `/validate` 等 Yggdrasil 端点；
-- 按阶段补齐 pytest 覆盖与接口兼容测试；
-- 接入 React + MUI 用户端页面。
+1. OIDC 完整闭环
+- 完善账户绑定策略、异常回调处理、登出与会话清理（当前为骨架实现）。
+
+2. 协议一致性补齐
+- 对齐 Mojang/Yggdrasil 错误码与响应细节，补充边界场景（空参数、过期 join、错误 profile）。
+
+3. 安全加固
+- 为 authenticate/join/hasJoined 增加限流与审计日志；完善私钥管理与轮换策略。
+
+4. 生产部署模式
+- 补齐 gunicorn + nginx 生产 compose 与健康检查/日志落盘，并与开发 compose 分离。
+
+5. 前端最小可用页
+- 落地 React + MUI 登录页和角色纹理管理页，对接现有 API。
