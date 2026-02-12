@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.test import override_settings
 from django.utils import timezone
@@ -14,6 +15,37 @@ class OIDCTests(APITestCase):
     def test_login_returns_503_when_oidc_not_configured(self):
         response = self.client.get(reverse("oidc-login"))
         self.assertEqual(response.status_code, 503)
+
+    @override_settings(
+        OIDC_CLIENT_ID="client-id",
+        OIDC_CLIENT_SECRET="secret",
+        OIDC_SERVER_METADATA_URL="https://issuer.example.com/.well-known/openid-configuration",
+        OIDC_REDIRECT_URI="http://testserver/api/oidc/callback",
+    )
+    @patch("apps.users.views._build_oidc_client")
+    def test_login_stores_next_url_for_callback(self, build_client):
+        mock_client = MagicMock()
+        mock_client.authorize_redirect.return_value = HttpResponseRedirect("https://issuer.example.com/auth")
+        build_client.return_value = mock_client
+
+        self.client.get(reverse("oidc-login"), {"next": "http://localhost:5173/auth/callback"})
+        self.assertEqual(self.client.session.get("oidc_login_next"), "http://localhost:5173/auth/callback")
+
+    @override_settings(
+        OIDC_CLIENT_ID="client-id",
+        OIDC_CLIENT_SECRET="secret",
+        OIDC_SERVER_METADATA_URL="https://issuer.example.com/.well-known/openid-configuration",
+        OIDC_REDIRECT_URI="http://testserver/api/oidc/callback",
+        OIDC_ALLOWED_REDIRECT_ORIGINS=["http://localhost:5173"],
+    )
+    @patch("apps.users.views._build_oidc_client")
+    def test_login_rejects_unsafe_next_url(self, build_client):
+        mock_client = MagicMock()
+        mock_client.authorize_redirect.return_value = HttpResponseRedirect("https://issuer.example.com/auth")
+        build_client.return_value = mock_client
+
+        self.client.get(reverse("oidc-login"), {"next": "https://evil.example.com/callback"})
+        self.assertIsNone(self.client.session.get("oidc_login_next"))
 
     @override_settings(
         OIDC_CLIENT_ID="client-id",
@@ -118,6 +150,18 @@ class OIDCTests(APITestCase):
         response = self.client.get(reverse("oidc-session"))
         self.assertEqual(response.status_code, 401)
         self.assertFalse(response.data["authenticated"])
+
+    def test_session_endpoint_sets_csrf_cookie(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(
+                username="csrf_user",
+                email="csrf@example.com",
+                password="pwd12345678",
+            )
+        )
+        response = self.client.get(reverse("oidc-session"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("csrftoken", response.cookies)
 
     def test_logout_cleans_session_and_tokens(self):
         user = get_user_model().objects.create_user(

@@ -16,6 +16,7 @@ urlpatterns = [
     path("api/healthz", healthz, name="healthz"),
     path("api/schema", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
+    path("api/profiles/", include("apps.accounts.urls")),
     path("api/yggdrasil/", include("apps.authserver.urls")),
     path("session/minecraft/", include("apps.authserver.session_urls")),
     path("sessionserver/session/minecraft/", include("apps.authserver.session_urls")),

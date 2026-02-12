@@ -1,6 +1,11 @@
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
 from django.conf import settings
 from django.contrib.auth import get_user_model, login, logout
+from django.http import HttpResponseRedirect
 from django.db import transaction
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -122,6 +127,42 @@ def _resolve_or_create_user(issuer: str, subject: str, userinfo: dict):
     return user, created_user, linked_by_email
 
 
+def _build_redirect_with_error(base_url: str, code: str, description: str = "") -> str:
+    query = {"error": code}
+    if description:
+        query["error_description"] = description
+    parts = urlsplit(base_url)
+    merged_query = parts.query
+    new_query = urlencode(query)
+    if merged_query:
+        merged_query = f"{merged_query}&{new_query}"
+    else:
+        merged_query = new_query
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, merged_query, parts.fragment))
+
+
+def _extract_next_url(request) -> str:
+    next_url = (request.query_params.get("next") or "").strip()
+    if not next_url:
+        return ""
+    parts = urlsplit(next_url)
+    if not parts.scheme and next_url.startswith("/"):
+        return next_url
+    origin = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+    if origin and origin in settings.OIDC_ALLOWED_REDIRECT_ORIGINS:
+        return next_url
+    return ""
+
+
+def _set_oidc_next_url(request, next_url: str) -> None:
+    if next_url:
+        request.session["oidc_login_next"] = next_url
+
+
+def _pop_oidc_next_url(request) -> str:
+    return request.session.pop("oidc_login_next", "")
+
+
 class OIDCLoginView(APIView):
     authentication_classes = []
     permission_classes = []
@@ -132,6 +173,8 @@ class OIDCLoginView(APIView):
                 {"error": "OIDC provider config missing."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        next_url = _extract_next_url(request) or settings.OIDC_FRONTEND_SUCCESS_URL
+        _set_oidc_next_url(request, next_url)
         client = _build_oidc_client()
         return client.authorize_redirect(request, settings.OIDC_REDIRECT_URI)
 
@@ -142,7 +185,12 @@ class OIDCCallbackView(APIView):
 
     @transaction.atomic
     def get(self, request):
+        next_url = _pop_oidc_next_url(request) or settings.OIDC_FRONTEND_SUCCESS_URL
         if not _oidc_ready():
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(next_url, "oidc_not_configured")
+                )
             return Response(
                 {"error": "OIDC provider config missing."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -150,6 +198,14 @@ class OIDCCallbackView(APIView):
 
         provider_error = request.query_params.get("error")
         if provider_error:
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(
+                        next_url,
+                        provider_error,
+                        request.query_params.get("error_description", ""),
+                    )
+                )
             return Response(
                 {
                     "error": "OIDC provider returned an error.",
@@ -163,6 +219,10 @@ class OIDCCallbackView(APIView):
         try:
             token = client.authorize_access_token(request)
         except Exception as exc:
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(next_url, "oidc_token_exchange_failed", str(exc))
+                )
             payload = {"error": "OIDC token exchange failed."}
             if settings.DEBUG:
                 payload["detail"] = str(exc)
@@ -172,6 +232,10 @@ class OIDCCallbackView(APIView):
         issuer = userinfo.get("iss") or settings.OIDC_SERVER_METADATA_URL
         subject = userinfo.get("sub")
         if not subject:
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(next_url, "oidc_userinfo_missing_sub")
+                )
             return Response(
                 {"error": "OIDC userinfo missing 'sub'."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -184,13 +248,23 @@ class OIDCCallbackView(APIView):
                 userinfo=userinfo,
             )
         except PermissionError as exc:
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(next_url, "oidc_user_creation_disabled", str(exc))
+                )
             return Response({"error": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         except ValueError as exc:
+            if next_url:
+                return HttpResponseRedirect(
+                    _build_redirect_with_error(next_url, "oidc_email_ambiguous", str(exc))
+                )
             return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
 
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
         request.session["oidc_subject"] = subject
         request.session["oidc_issuer"] = issuer
+        if next_url:
+            return HttpResponseRedirect(next_url)
         return Response(
             {
                 "user": {
@@ -234,6 +308,7 @@ class OIDCLogoutView(APIView):
 class OIDCSessionView(APIView):
     permission_classes = []
 
+    @method_decorator(ensure_csrf_cookie)
     def get(self, request):
         if not request.user.is_authenticated:
             return Response({"authenticated": False}, status=status.HTTP_401_UNAUTHORIZED)

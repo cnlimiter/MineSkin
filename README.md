@@ -38,7 +38,19 @@ cp .env.example .env
 docker compose up --build
 ```
 
-## 3. 已实现接口
+## 3. 前端启动（React + MUI）
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+- 前端地址：`http://127.0.0.1:5173`
+- 开发环境默认通过 Vite Proxy 转发后端 API 到 `http://127.0.0.1:8000`
+- 如果后端不是本机地址，启动前可设置 `VITE_API_BASE`
+
+## 4. 已实现接口
 
 - `POST /api/yggdrasil/authenticate`
   - 请求体示例：
@@ -60,6 +72,8 @@ docker compose up --build
 - `POST /api/yggdrasil/signout`
 - `GET /api/yggdrasil/publickey`
 - `GET /.well-known/yggdrasil.json`
+- `GET /api/profiles/me`
+- `PATCH /api/profiles/<uuid>/textures`
 - `POST /session/minecraft/join`（sessionserver 兼容）
 - `GET /session/minecraft/hasJoined?username=<name>&serverId=<server-hash>&ip=<optional>`
 - `GET /session/minecraft/profile/<uuid>?unsigned=<true|false>`
@@ -71,7 +85,7 @@ docker compose up --build
 - `POST /api/oidc/logout`
 - `GET /api/oidc/session`
 
-## 4. OIDC 配置
+## 5. OIDC 配置
 
 在 `.env` 中配置：
 
@@ -81,13 +95,15 @@ OIDC_CLIENT_SECRET=your-client-secret
 OIDC_SERVER_METADATA_URL=https://issuer.example.com/.well-known/openid-configuration
 OIDC_SCOPE=openid profile email
 OIDC_REDIRECT_URI=http://localhost:8000/api/oidc/callback
+OIDC_FRONTEND_SUCCESS_URL=http://127.0.0.1:5173/auth/callback
+OIDC_ALLOWED_REDIRECT_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
 OIDC_AUTO_LINK_BY_EMAIL=true
 OIDC_REQUIRE_VERIFIED_EMAIL=true
 OIDC_AUTO_CREATE_USER=true
 OIDC_LOGOUT_REDIRECT_URL=
 ```
 
-## 5. 下一步建议
+## 6. 下一步建议
 
 1. OIDC 完整闭环
 - 完善账户绑定策略、异常回调处理、登出与会话清理（当前为骨架实现）。
