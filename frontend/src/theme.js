@@ -4,13 +4,13 @@ export const appTheme = createTheme({
   palette: {
     mode: "light",
     primary: {
-      main: "#0f766e"
+      main: "#6200ee"
     },
     secondary: {
-      main: "#d97706"
+      main: "#03dac6"
     },
     background: {
-      default: "#f3f4f6",
+      default: "#f5f5f5",
       paper: "#ffffff"
     }
   },
@@ -18,7 +18,7 @@ export const appTheme = createTheme({
     borderRadius: 12
   },
   typography: {
-    fontFamily: "\"Outfit\", \"Noto Sans SC\", sans-serif",
+    fontFamily: "\"Roboto\", \"Noto Sans SC\", sans-serif",
     h3: {
       fontWeight: 700
     },
