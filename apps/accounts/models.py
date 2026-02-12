@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class GameProfile(models.Model):
@@ -50,3 +51,61 @@ class YggdrasilToken(models.Model):
 
     def __str__(self) -> str:
         return f"token:{self.profile_id}:{self.is_active}"
+
+
+class UserProgress(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="progress",
+    )
+    points = models.PositiveIntegerField(default=0)
+    level = models.PositiveSmallIntegerField(default=1)
+    daily_login_awarded_on = models.DateField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["level"], name="idx_progress_level"),
+            models.Index(fields=["points"], name="idx_progress_points"),
+        ]
+
+    def __str__(self) -> str:
+        return f"progress:{self.user_id}:L{self.level}:{self.points}"
+
+
+class PointTransaction(models.Model):
+    ACTION_DAILY_LOGIN = "daily_login"
+    ACTION_SKIN_UPLOAD = "skin_upload"
+    ACTION_PROFILE_BIND = "profile_bind"
+    ACTION_SKIN_USED = "skin_used"
+    ACTION_LEVEL_UP = "level_up"
+
+    ACTION_CHOICES = [
+        (ACTION_DAILY_LOGIN, "Daily login"),
+        (ACTION_SKIN_UPLOAD, "Skin upload"),
+        (ACTION_PROFILE_BIND, "Profile bind"),
+        (ACTION_SKIN_USED, "Skin used"),
+        (ACTION_LEVEL_UP, "Level up"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="point_transactions",
+    )
+    action = models.CharField(max_length=32, choices=ACTION_CHOICES, db_index=True)
+    points_delta = models.IntegerField()
+    day_bucket = models.DateField(default=timezone.localdate, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "action", "day_bucket"], name="idx_points_daily_action"),
+        ]
+
+    def __str__(self) -> str:
+        return f"points:{self.user_id}:{self.action}:{self.points_delta}"

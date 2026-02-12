@@ -6,7 +6,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import GameProfile
-from .serializers import GameProfileSerializer, ProfileTexturesUpdateSerializer
+from .serializers import (
+    GameProfileSerializer,
+    ProfileTexturesUpdateSerializer,
+    UserProgressSerializer,
+)
+from .services import progress_payload
 
 
 class MyProfilesView(APIView):
@@ -49,3 +54,13 @@ class ProfileTexturesUpdateView(APIView):
 
         output = GameProfileSerializer(profile)
         return Response(output.data, status=status.HTTP_200_OK)
+
+
+class MyProgressView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        payload = progress_payload(request.user)
+        serializer = UserProgressSerializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        return Response(serializer.validated_data, status=status.HTTP_200_OK)

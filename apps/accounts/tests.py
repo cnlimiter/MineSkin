@@ -2,7 +2,8 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from .models import GameProfile
+from .models import GameProfile, PointTransaction, UserProgress
+from .services import award_points
 
 
 class ProfileApiTests(APITestCase):
@@ -59,3 +60,32 @@ class ProfileApiTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_progress_requires_authentication(self):
+        response = self.client.get(reverse("profiles-progress"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_progress_returns_default_state(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("profiles-progress"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["points"], 0)
+        self.assertEqual(response.data["level"], 1)
+        self.assertEqual(response.data["progressPercent"], 0)
+        self.assertEqual(response.data["history"], [])
+
+    def test_progress_reflects_awarded_points(self):
+        self.client.force_login(self.user)
+        first = award_points(self.user, PointTransaction.ACTION_DAILY_LOGIN, metadata={"source": "test"})
+        second = award_points(self.user, PointTransaction.ACTION_DAILY_LOGIN, metadata={"source": "test"})
+
+        self.assertTrue(first.granted)
+        self.assertFalse(second.granted)
+        self.assertEqual(UserProgress.objects.get(user=self.user).points, 5)
+
+        response = self.client.get(reverse("profiles-progress"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["points"], 5)
+        self.assertEqual(response.data["level"], 1)
+        self.assertEqual(len(response.data["history"]), 1)
+        self.assertEqual(response.data["history"][0]["action"], PointTransaction.ACTION_DAILY_LOGIN)

@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils import timezone
+
+from .models import PointTransaction, UserProgress
+
+User = get_user_model()
+
+
+LEVEL_THRESHOLDS = {
+    1: 0,
+    2: 100,
+    3: 300,
+    4: 600,
+    5: 1000,
+}
+
+LEVEL_NAMES = {
+    1: "萌新",
+    2: "冒险者",
+    3: "建造者",
+    4: "大师",
+    5: "创世神",
+}
+
+POINT_RULES = {
+    PointTransaction.ACTION_DAILY_LOGIN: {"points": 5, "daily_limit": 1},
+    PointTransaction.ACTION_SKIN_UPLOAD: {"points": 10, "daily_limit": 3},
+    PointTransaction.ACTION_PROFILE_BIND: {"points": 3, "daily_limit": 3},
+    PointTransaction.ACTION_SKIN_USED: {"points": 2, "daily_limit": 5},
+}
+
+
+@dataclass(frozen=True)
+class AwardResult:
+    granted: bool
+    reason: str
+    progress: UserProgress
+    transaction: PointTransaction | None
+
+
+def _resolve_level(points: int) -> int:
+    level = 1
+    for candidate, threshold in LEVEL_THRESHOLDS.items():
+        if points >= threshold:
+            level = candidate
+    return level
+
+
+def _next_level_threshold(level: int) -> int | None:
+    for candidate in sorted(LEVEL_THRESHOLDS.keys()):
+        if candidate > level:
+            return LEVEL_THRESHOLDS[candidate]
+    return None
+
+
+def get_or_create_progress(user: User) -> UserProgress:
+    progress, _ = UserProgress.objects.get_or_create(user=user)
+    return progress
+
+
+def _skin_used_quota_count(user: User, day_bucket, metadata: dict) -> int:
+    skin_id = str(metadata.get("skinId") or "").strip()
+    consumer_user_id = str(metadata.get("consumerUserId") or "").strip()
+    if not skin_id or not consumer_user_id:
+        return 0
+    return PointTransaction.objects.filter(
+        user=user,
+        action=PointTransaction.ACTION_SKIN_USED,
+        day_bucket=day_bucket,
+        metadata__skinId=skin_id,
+        metadata__consumerUserId=consumer_user_id,
+    ).count()
+
+
+def _within_daily_limit(user: User, action: str, day_bucket, metadata: dict) -> bool:
+    rule = POINT_RULES.get(action)
+    if not rule:
+        return True
+
+    limit = int(rule["daily_limit"])
+    if action == PointTransaction.ACTION_SKIN_USED:
+        used = _skin_used_quota_count(user=user, day_bucket=day_bucket, metadata=metadata)
+        return used < limit
+
+    used = PointTransaction.objects.filter(
+        user=user,
+        action=action,
+        day_bucket=day_bucket,
+    ).count()
+    return used < limit
+
+
+def _apply_level_up_rewards(progress: UserProgress) -> None:
+    next_level = _resolve_level(progress.points)
+    if next_level <= progress.level:
+        return
+
+    for level in range(progress.level + 1, next_level + 1):
+        reward = level * 10
+        progress.points += reward
+        PointTransaction.objects.create(
+            user=progress.user,
+            action=PointTransaction.ACTION_LEVEL_UP,
+            points_delta=reward,
+            day_bucket=timezone.localdate(),
+            metadata={"level": level},
+        )
+    progress.level = _resolve_level(progress.points)
+
+
+@transaction.atomic
+def award_points(user: User, action: str, metadata: dict | None = None) -> AwardResult:
+    metadata = metadata or {}
+    progress = get_or_create_progress(user)
+    day_bucket = timezone.localdate()
+
+    if action == PointTransaction.ACTION_DAILY_LOGIN and progress.daily_login_awarded_on == day_bucket:
+        return AwardResult(False, "daily_login_already_awarded", progress, None)
+
+    if not _within_daily_limit(user=user, action=action, day_bucket=day_bucket, metadata=metadata):
+        return AwardResult(False, "daily_limit_reached", progress, None)
+
+    rule = POINT_RULES.get(action)
+    if not rule:
+        return AwardResult(False, "unsupported_action", progress, None)
+
+    delta = int(rule["points"])
+    tx = PointTransaction.objects.create(
+        user=user,
+        action=action,
+        points_delta=delta,
+        day_bucket=day_bucket,
+        metadata=metadata,
+    )
+    progress.points += delta
+    if action == PointTransaction.ACTION_DAILY_LOGIN:
+        progress.daily_login_awarded_on = day_bucket
+
+    _apply_level_up_rewards(progress)
+    progress.level = _resolve_level(progress.points)
+    progress.save(update_fields=["points", "level", "daily_login_awarded_on", "updated_at"])
+    return AwardResult(True, "ok", progress, tx)
+
+
+def progress_payload(user: User, history_limit: int = 100) -> dict:
+    progress = get_or_create_progress(user)
+    next_threshold = _next_level_threshold(progress.level)
+    current_threshold = LEVEL_THRESHOLDS.get(progress.level, 0)
+    if next_threshold is None:
+        progress_ratio = 1.0
+    else:
+        denominator = max(next_threshold - current_threshold, 1)
+        progress_ratio = min(max((progress.points - current_threshold) / denominator, 0.0), 1.0)
+
+    txs = (
+        PointTransaction.objects.filter(user=user)
+        .order_by("-created_at")[:history_limit]
+    )
+    return {
+        "points": progress.points,
+        "level": progress.level,
+        "levelName": LEVEL_NAMES.get(progress.level, f"Lv.{progress.level}"),
+        "nextLevelPoints": next_threshold,
+        "progressPercent": int(progress_ratio * 100),
+        "history": [
+            {
+                "action": tx.action,
+                "pointsDelta": tx.points_delta,
+                "metadata": tx.metadata,
+                "createdAt": tx.created_at,
+            }
+            for tx in txs
+        ],
+        "rules": {
+            "dailyLogin": POINT_RULES[PointTransaction.ACTION_DAILY_LOGIN],
+            "skinUpload": POINT_RULES[PointTransaction.ACTION_SKIN_UPLOAD],
+            "profileBind": POINT_RULES[PointTransaction.ACTION_PROFILE_BIND],
+            "skinUsed": POINT_RULES[PointTransaction.ACTION_SKIN_USED],
+        },
+    }

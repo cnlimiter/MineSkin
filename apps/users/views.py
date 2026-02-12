@@ -13,6 +13,8 @@ from rest_framework.views import APIView
 from authlib.integrations.django_client import OAuth
 
 from apps.authserver.services import signout_user_tokens
+from apps.accounts.models import PointTransaction
+from apps.accounts.services import award_points
 
 from .models import OIDCIdentity
 
@@ -261,6 +263,7 @@ class OIDCCallbackView(APIView):
             return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
 
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        award_points(user=user, action=PointTransaction.ACTION_DAILY_LOGIN, metadata={"source": "oidc"})
         request.session["oidc_subject"] = subject
         request.session["oidc_issuer"] = issuer
         if next_url:

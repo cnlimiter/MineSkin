@@ -22,3 +22,20 @@ class ProfileTexturesUpdateSerializer(serializers.Serializer):
         if "skinUrl" not in attrs and "capeUrl" not in attrs:
             raise serializers.ValidationError("At least one of skinUrl or capeUrl is required.")
         return attrs
+
+
+class PointHistorySerializer(serializers.Serializer):
+    action = serializers.CharField()
+    pointsDelta = serializers.IntegerField()
+    metadata = serializers.JSONField()
+    createdAt = serializers.DateTimeField()
+
+
+class UserProgressSerializer(serializers.Serializer):
+    points = serializers.IntegerField()
+    level = serializers.IntegerField()
+    levelName = serializers.CharField()
+    nextLevelPoints = serializers.IntegerField(allow_null=True)
+    progressPercent = serializers.IntegerField()
+    history = PointHistorySerializer(many=True)
+    rules = serializers.JSONField()

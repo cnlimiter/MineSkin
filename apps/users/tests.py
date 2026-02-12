@@ -7,10 +7,18 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import GameProfile, YggdrasilToken
+from apps.accounts.models import GameProfile, PointTransaction, UserProgress, YggdrasilToken
 from datetime import timedelta
 
 
+@override_settings(
+    OIDC_CLIENT_ID="",
+    OIDC_CLIENT_SECRET="",
+    OIDC_SERVER_METADATA_URL="",
+    OIDC_REDIRECT_URI="http://testserver/api/oidc/callback",
+    OIDC_FRONTEND_SUCCESS_URL="",
+    OIDC_ALLOWED_REDIRECT_ORIGINS=["http://localhost:5173", "http://127.0.0.1:5173"],
+)
 class OIDCTests(APITestCase):
     def test_login_returns_503_when_oidc_not_configured(self):
         response = self.client.get(reverse("oidc-login"))
@@ -86,6 +94,54 @@ class OIDCTests(APITestCase):
         self.assertTrue(response.data["binding"]["createdUser"])
         self.assertFalse(response.data["binding"]["linkedByEmail"])
         self.assertEqual(get_user_model().objects.count(), 1)
+        user = get_user_model().objects.get(username="new_oidc_user")
+        progress = UserProgress.objects.get(user=user)
+        self.assertEqual(progress.points, 5)
+        self.assertEqual(progress.level, 1)
+        self.assertEqual(
+            PointTransaction.objects.filter(
+                user=user,
+                action=PointTransaction.ACTION_DAILY_LOGIN,
+            ).count(),
+            1,
+        )
+
+    @override_settings(
+        OIDC_CLIENT_ID="client-id",
+        OIDC_CLIENT_SECRET="secret",
+        OIDC_SERVER_METADATA_URL="https://issuer.example.com/.well-known/openid-configuration",
+        OIDC_REDIRECT_URI="http://testserver/api/oidc/callback",
+    )
+    @patch("apps.users.views._build_oidc_client")
+    def test_callback_daily_login_points_only_once_per_day(self, build_client):
+        mock_client = MagicMock()
+        mock_client.authorize_access_token.return_value = {
+            "userinfo": {
+                "iss": "https://issuer.example.com",
+                "sub": "oidc-sub-once",
+                "email": "once@example.com",
+                "email_verified": True,
+                "preferred_username": "daily_once_user",
+            }
+        }
+        build_client.return_value = mock_client
+
+        first = self.client.get(reverse("oidc-callback"))
+        second = self.client.get(reverse("oidc-callback"))
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+
+        user = get_user_model().objects.get(username="daily_once_user")
+        progress = UserProgress.objects.get(user=user)
+        self.assertEqual(progress.points, 5)
+        self.assertEqual(
+            PointTransaction.objects.filter(
+                user=user,
+                action=PointTransaction.ACTION_DAILY_LOGIN,
+            ).count(),
+            1,
+        )
 
     @override_settings(
         OIDC_CLIENT_ID="client-id",
