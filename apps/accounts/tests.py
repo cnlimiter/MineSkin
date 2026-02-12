@@ -1,8 +1,12 @@
+import struct
+import zlib
+
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from .models import GameProfile, PointTransaction, UserProgress
+from .models import GameProfile, PointTransaction, SkinLibraryItem, UserProgress
 from .services import award_points
 
 
@@ -29,6 +33,21 @@ class ProfileApiTests(APITestCase):
             user=self.other_user,
             name="OtherProfile",
         )
+
+    @staticmethod
+    def _png_bytes(width: int = 64, height: int = 64) -> bytes:
+        signature = b"\x89PNG\r\n\x1a\n"
+        ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+        ihdr = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data
+        ihdr += struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
+
+        raw_scanline = b"\x00" + b"\x00\x00\x00\x00" * width
+        idat_data = zlib.compress(raw_scanline * height)
+        idat = struct.pack(">I", len(idat_data)) + b"IDAT" + idat_data
+        idat += struct.pack(">I", zlib.crc32(b"IDAT" + idat_data) & 0xFFFFFFFF)
+
+        iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
+        return signature + ihdr + idat + iend
 
     def test_me_requires_authentication(self):
         response = self.client.get(reverse("profiles-me"))
@@ -89,3 +108,122 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(response.data["level"], 1)
         self.assertEqual(len(response.data["history"]), 1)
         self.assertEqual(response.data["history"][0]["action"], PointTransaction.ACTION_DAILY_LOGIN)
+
+    def test_skin_upload_success_and_award_points(self):
+        self.client.force_login(self.user)
+        file = SimpleUploadedFile("skin.png", self._png_bytes(64, 64), content_type="image/png")
+        response = self.client.post(
+            reverse("skins-upload"),
+            {
+                "name": "My Skin",
+                "description": "test skin",
+                "isPublic": True,
+                "file": file,
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["name"], "My Skin")
+        self.assertTrue(response.data["isPublic"])
+        self.assertEqual(response.data["width"], 64)
+        self.assertEqual(response.data["height"], 64)
+        self.assertEqual(UserProgress.objects.get(user=self.user).points, 10)
+        self.assertEqual(
+            PointTransaction.objects.filter(
+                user=self.user,
+                action=PointTransaction.ACTION_SKIN_UPLOAD,
+            ).count(),
+            1,
+        )
+
+    def test_skin_upload_rejects_invalid_dimension(self):
+        self.client.force_login(self.user)
+        file = SimpleUploadedFile("invalid.png", self._png_bytes(32, 32), content_type="image/png")
+        response = self.client.post(
+            reverse("skins-upload"),
+            {
+                "name": "Invalid",
+                "file": file,
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_skin_library_default_scope_shows_public(self):
+        SkinLibraryItem.objects.create(
+            owner=self.user,
+            name="PrivateSkin",
+            is_public=False,
+            file=SimpleUploadedFile("private.png", self._png_bytes(), content_type="image/png"),
+        )
+        public_skin = SkinLibraryItem.objects.create(
+            owner=self.other_user,
+            name="PublicSkin",
+            is_public=True,
+            file=SimpleUploadedFile("public.png", self._png_bytes(), content_type="image/png"),
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("skins-library"))
+        self.assertEqual(response.status_code, 200)
+        skin_ids = [item["id"] for item in response.data["skins"]]
+        self.assertIn(public_skin.uuid.hex, skin_ids)
+
+    def test_bind_private_skin_denied_for_non_owner(self):
+        private_skin = SkinLibraryItem.objects.create(
+            owner=self.other_user,
+            name="PrivateSkin",
+            is_public=False,
+            file=SimpleUploadedFile("private-bind.png", self._png_bytes(), content_type="image/png"),
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("profiles-bind-skin", kwargs={"profile_id": self.profile.uuid.hex}),
+            {"skinId": private_skin.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_bind_public_skin_awards_points_to_binder_and_owner(self):
+        public_skin = SkinLibraryItem.objects.create(
+            owner=self.other_user,
+            name="PublicBindSkin",
+            is_public=True,
+            file=SimpleUploadedFile("public-bind.png", self._png_bytes(), content_type="image/png"),
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("profiles-bind-skin", kwargs={"profile_id": self.profile.uuid.hex}),
+            {"skinId": public_skin.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.profile.refresh_from_db()
+        public_skin.refresh_from_db()
+        self.assertEqual(self.profile.bound_skin_id, public_skin.id)
+        self.assertEqual(public_skin.usage_count, 1)
+
+        self.assertEqual(UserProgress.objects.get(user=self.user).points, 3)
+        self.assertEqual(UserProgress.objects.get(user=self.other_user).points, 2)
+
+    def test_unbind_skin_clears_profile_binding(self):
+        public_skin = SkinLibraryItem.objects.create(
+            owner=self.user,
+            name="OwnedSkin",
+            is_public=True,
+            file=SimpleUploadedFile("owned.png", self._png_bytes(), content_type="image/png"),
+        )
+        self.profile.bound_skin = public_skin
+        self.profile.skin_url = "https://example.com/skin.png"
+        self.profile.save(update_fields=["bound_skin", "skin_url", "updated_at"])
+
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("profiles-unbind-skin", kwargs={"profile_id": self.profile.uuid.hex}),
+            {},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.profile.refresh_from_db()
+        self.assertIsNone(self.profile.bound_skin)
+        self.assertEqual(self.profile.skin_url, "")

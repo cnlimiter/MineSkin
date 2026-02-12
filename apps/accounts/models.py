@@ -15,6 +15,13 @@ class GameProfile(models.Model):
     uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True, db_index=True)
     skin_url = models.URLField(max_length=1024, blank=True)
     cape_url = models.URLField(max_length=1024, blank=True)
+    bound_skin = models.ForeignKey(
+        "SkinLibraryItem",
+        on_delete=models.SET_NULL,
+        related_name="bound_profiles",
+        blank=True,
+        null=True,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -109,3 +116,32 @@ class PointTransaction(models.Model):
 
     def __str__(self) -> str:
         return f"points:{self.user_id}:{self.action}:{self.points_delta}"
+
+
+class SkinLibraryItem(models.Model):
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="skin_items",
+    )
+    uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True, db_index=True)
+    name = models.CharField(max_length=64, db_index=True)
+    description = models.CharField(max_length=255, blank=True)
+    file = models.FileField(upload_to="skins/%Y/%m")
+    file_size = models.PositiveIntegerField(default=0)
+    width = models.PositiveIntegerField(default=64)
+    height = models.PositiveIntegerField(default=64)
+    is_public = models.BooleanField(default=False, db_index=True)
+    usage_count = models.PositiveIntegerField(default=0, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["owner", "is_public"], name="idx_skin_owner_public"),
+            models.Index(fields=["-usage_count"], name="idx_skin_usage_desc"),
+        ]
+
+    def __str__(self) -> str:
+        return f"skin:{self.uuid.hex}:{self.owner_id}:{self.name}"
