@@ -1,0 +1,89 @@
+# MineSkin (极速落地版起步实现)
+
+基于 `Project.MD` 的“极速落地版”方案，已完成第一批后端落地：
+
+- Django + DRF 工程骨架；
+- Yggdrasil 核心端点：`/api/yggdrasil/authenticate`、`/api/yggdrasil/hasJoined`；
+- 游戏账号与令牌模型；
+- Django Admin 管理入口；
+- Docker 与 PostgreSQL/SQLite 双模式配置。
+- OIDC 登录/回调骨架（Authlib）。
+
+## 1. 本地开发
+
+1. 创建虚拟环境并安装依赖：
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
+
+2. 配置环境变量：
+```bash
+cp .env.example .env
+```
+将 `.env` 里的 `DB_ENGINE` 改为 `sqlite`（本地无 PostgreSQL 时）。
+
+3. 迁移并启动：
+```bash
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+## 2. Docker 启动
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+## 3. 已实现接口
+
+- `POST /api/yggdrasil/authenticate`
+  - 请求体示例：
+```json
+{
+  "username": "demo_user",
+  "password": "demo_password_123",
+  "clientToken": "optional-client-token",
+  "requestUser": true
+}
+```
+
+- `GET /api/yggdrasil/hasJoined?username=<name>&accessToken=<token>&clientToken=<optional>`
+- `GET /api/yggdrasil/hasJoined?username=<name>&serverId=<server-hash>`
+- `POST /api/yggdrasil/refresh`
+- `POST /api/yggdrasil/validate`
+- `POST /api/yggdrasil/invalidate`
+- `POST /api/yggdrasil/join`
+- `POST /api/yggdrasil/signout`
+- `GET /api/yggdrasil/publickey`
+- `GET /.well-known/yggdrasil.json`
+- `POST /session/minecraft/join`（sessionserver 兼容）
+- `GET /session/minecraft/hasJoined?username=<name>&serverId=<server-hash>&ip=<optional>`
+- `GET /session/minecraft/profile/<uuid>?unsigned=<true|false>`
+- `POST /sessionserver/session/minecraft/join`（legacy 兼容）
+- `GET /sessionserver/session/minecraft/hasJoined?username=<name>&serverId=<server-hash>`
+- `GET /sessionserver/session/minecraft/profile/<uuid>`
+- `GET /api/oidc/login`
+- `GET /api/oidc/callback`
+
+## 4. OIDC 配置
+
+在 `.env` 中配置：
+
+```env
+OIDC_CLIENT_ID=your-client-id
+OIDC_CLIENT_SECRET=your-client-secret
+OIDC_SERVER_METADATA_URL=https://issuer.example.com/.well-known/openid-configuration
+OIDC_SCOPE=openid profile email
+OIDC_REDIRECT_URI=http://localhost:8000/api/oidc/callback
+```
+
+## 5. 下一步建议
+
+- 对接 OIDC 登录（Authlib）并把登录链路接入用户体系；
+- 增加 `/refresh` `/invalidate` `/validate` 等 Yggdrasil 端点；
+- 按阶段补齐 pytest 覆盖与接口兼容测试；
+- 接入 React + MUI 用户端页面。
