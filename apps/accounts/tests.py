@@ -227,3 +227,60 @@ class ProfileApiTests(APITestCase):
         self.profile.refresh_from_db()
         self.assertIsNone(self.profile.bound_skin)
         self.assertEqual(self.profile.skin_url, "")
+
+    def test_profile_bind_points_daily_limit(self):
+        self.client.force_login(self.user)
+        for _ in range(3):
+            result = award_points(
+                self.user,
+                PointTransaction.ACTION_PROFILE_BIND,
+                metadata={"profileId": self.profile.uuid.hex},
+            )
+            self.assertTrue(result.granted)
+
+        blocked = award_points(
+            self.user,
+            PointTransaction.ACTION_PROFILE_BIND,
+            metadata={"profileId": self.profile.uuid.hex},
+        )
+        self.assertFalse(blocked.granted)
+        self.assertEqual(blocked.reason, "daily_limit_reached")
+
+    def test_skin_used_points_limit_per_skin_and_consumer(self):
+        self.client.force_login(self.user)
+        metadata = {"skinId": "abc123", "consumerUserId": "2001"}
+        for _ in range(5):
+            result = award_points(
+                self.other_user,
+                PointTransaction.ACTION_SKIN_USED,
+                metadata=metadata,
+            )
+            self.assertTrue(result.granted)
+
+        blocked = award_points(
+            self.other_user,
+            PointTransaction.ACTION_SKIN_USED,
+            metadata=metadata,
+        )
+        self.assertFalse(blocked.granted)
+        self.assertEqual(blocked.reason, "daily_limit_reached")
+
+    def test_level_up_reward_triggered_after_points_threshold(self):
+        UserProgress.objects.create(user=self.user, points=98, level=1)
+        result = award_points(
+            self.user,
+            PointTransaction.ACTION_DAILY_LOGIN,
+            metadata={"source": "test"},
+        )
+        self.assertTrue(result.granted)
+
+        progress = UserProgress.objects.get(user=self.user)
+        self.assertEqual(progress.level, 2)
+        self.assertEqual(progress.points, 123)
+        self.assertEqual(
+            PointTransaction.objects.filter(
+                user=self.user,
+                action=PointTransaction.ACTION_LEVEL_UP,
+            ).count(),
+            1,
+        )

@@ -9,6 +9,7 @@
 - Docker 与 PostgreSQL/SQLite 双模式配置。
 - OIDC 登录/回调骨架（Authlib）。
 - `authenticate`/`join`/`hasJoined` 基础限流与审计日志。
+- 皮肤库（上传/浏览/绑定/解绑）与积分等级系统。
 
 ## 1. 本地开发
 
@@ -94,7 +95,15 @@ npm run dev
 - `GET /.well-known/yggdrasil.json`
 - `GET /api/healthz`
 - `GET /api/profiles/me`
+- `GET /api/profiles/me/progress`
+- `GET /api/profiles/me/skins?sort=created|usage`
 - `PATCH /api/profiles/<uuid>/textures`
+- `POST /api/profiles/<uuid>/bind-skin`
+- `POST /api/profiles/<uuid>/unbind-skin`
+- `POST /api/profiles/skins/upload`（multipart）
+- `GET /api/profiles/skins/library?scope=public|mine|all&sort=created|popular&search=<keyword>`
+- `PATCH /api/profiles/skins/<skinId>`
+- `DELETE /api/profiles/skins/<skinId>`
 - `POST /session/minecraft/join`（sessionserver 兼容）
 - `GET /session/minecraft/hasJoined?username=<name>&serverId=<server-hash>&ip=<optional>`
 - `GET /session/minecraft/profile/<uuid>?unsigned=<true|false>`
@@ -144,14 +153,11 @@ YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS=
 
 ## 6. 下一阶段建议
 
-1. OIDC 完整闭环
-- 当前已实现登录/回调/会话/登出基础流程；建议继续补齐 IdP 联动登出与账号解绑策略。
+1. 协议一致性补齐
+- 继续对齐 Mojang/Yggdrasil 错误码与响应细节，补充边界场景（空参数、过期 join、错误 profile）。
 
-2. 协议一致性补齐
-- 对齐 Mojang/Yggdrasil 错误码与响应细节，补充边界场景（空参数、过期 join、错误 profile）。
+2. 皮肤库审核流程
+- 当前上传即入库；后续可增加“审核通过后发放上传积分”的审核状态流转。
 
-3. 安全加固
-- 已完成 `authenticate/join/hasJoined` 限流与审计日志，以及 textures 私钥轮换（active key + previous keys）能力。
-
-4. 生产部署模式
-- 已完成 `docker-compose.prod.yml`、`gunicorn + nginx`、`/api/healthz` 健康检查与日志落盘。
+3. 3D预览引擎替换
+- 当前为轻量交互预览组件；如需更高拟真度，可替换为专用 Minecraft 皮肤渲染引擎。
