@@ -1,11 +1,13 @@
 from django.conf import settings
-from django.contrib.auth import get_user_model, login
+from django.contrib.auth import get_user_model, login, logout
 from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from authlib.integrations.django_client import OAuth
+
+from apps.authserver.services import signout_user_tokens
 
 from .models import OIDCIdentity
 
@@ -31,6 +33,14 @@ def _build_oidc_client():
     return oauth.create_client("oidc")
 
 
+def _to_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _build_unique_username(candidate: str) -> str:
     user_model = get_user_model()
     base = (candidate or "user")[:150]
@@ -50,6 +60,66 @@ def _pick_username_from_userinfo(userinfo: dict) -> str:
         or (userinfo.get("email") or "").split("@")[0]
         or f"oidc_{userinfo.get('sub', 'user')}"
     )
+
+
+def _extract_userinfo(client, token: dict) -> dict:
+    userinfo = token.get("userinfo") if isinstance(token, dict) else None
+    if isinstance(userinfo, dict) and userinfo:
+        return userinfo
+
+    if hasattr(client, "userinfo"):
+        try:
+            fetched = client.userinfo(token=token)
+        except TypeError:
+            fetched = client.userinfo()
+        except Exception:
+            return {}
+        if isinstance(fetched, dict):
+            return fetched
+    return {}
+
+
+def _resolve_or_create_user(issuer: str, subject: str, userinfo: dict):
+    identity = OIDCIdentity.objects.select_related("user").filter(issuer=issuer, subject=subject).first()
+    email = (userinfo.get("email") or "").strip()
+    email_verified = _to_bool(userinfo.get("email_verified"))
+
+    if identity:
+        if email and identity.email != email:
+            identity.email = email
+            identity.save(update_fields=["email", "updated_at"])
+        return identity.user, False, False
+
+    user_model = get_user_model()
+    linked_by_email = False
+    created_user = False
+    user = None
+    if (
+        settings.OIDC_AUTO_LINK_BY_EMAIL
+        and email
+        and (not settings.OIDC_REQUIRE_VERIFIED_EMAIL or email_verified)
+    ):
+        matched_users = user_model.objects.filter(email__iexact=email)
+        if matched_users.count() == 1:
+            user = matched_users.first()
+            linked_by_email = True
+        elif matched_users.count() > 1:
+            raise ValueError("Ambiguous email mapping for OIDC user.")
+
+    if user is None:
+        if not settings.OIDC_AUTO_CREATE_USER:
+            raise PermissionError("OIDC auto user creation disabled.")
+        username = _build_unique_username(_pick_username_from_userinfo(userinfo))
+        user = user_model.objects.create_user(username=username, email=email)
+        created_user = True
+
+    OIDCIdentity.objects.create(
+        user=user,
+        issuer=issuer,
+        subject=subject,
+        email=email,
+    )
+    return user, created_user, linked_by_email
 
 
 class OIDCLoginView(APIView):
@@ -78,16 +148,27 @@ class OIDCCallbackView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        client = _build_oidc_client()
-        try:
-            token = client.authorize_access_token(request)
-        except Exception:
+        provider_error = request.query_params.get("error")
+        if provider_error:
             return Response(
-                {"error": "OIDC token exchange failed."},
+                {
+                    "error": "OIDC provider returned an error.",
+                    "errorCode": provider_error,
+                    "errorDescription": request.query_params.get("error_description", ""),
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        userinfo = token.get("userinfo") or {}
+        client = _build_oidc_client()
+        try:
+            token = client.authorize_access_token(request)
+        except Exception as exc:
+            payload = {"error": "OIDC token exchange failed."}
+            if settings.DEBUG:
+                payload["detail"] = str(exc)
+            return Response(payload, status=status.HTTP_400_BAD_REQUEST)
+
+        userinfo = _extract_userinfo(client, token)
         issuer = userinfo.get("iss") or settings.OIDC_SERVER_METADATA_URL
         subject = userinfo.get("sub")
         if not subject:
@@ -96,29 +177,83 @@ class OIDCCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        identity = OIDCIdentity.objects.select_related("user").filter(issuer=issuer, subject=subject).first()
-        if identity:
-            user = identity.user
-        else:
-            user_model = get_user_model()
-            email = userinfo.get("email", "")
-            username = _build_unique_username(_pick_username_from_userinfo(userinfo))
-            user = user_model.objects.create_user(username=username, email=email)
-            OIDCIdentity.objects.create(
-                user=user,
+        try:
+            user, created_user, linked_by_email = _resolve_or_create_user(
                 issuer=issuer,
                 subject=subject,
-                email=email,
+                userinfo=userinfo,
             )
+        except PermissionError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
 
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        request.session["oidc_subject"] = subject
+        request.session["oidc_issuer"] = issuer
         return Response(
             {
                 "user": {
                     "id": user.pk,
                     "username": user.username,
                     "email": user.email,
-                }
+                },
+                "binding": {
+                    "issuer": issuer,
+                    "subject": subject,
+                    "createdUser": created_user,
+                    "linkedByEmail": linked_by_email,
+                },
             },
             status=status.HTTP_200_OK,
         )
+
+
+class OIDCLogoutView(APIView):
+    permission_classes = []
+
+    def get(self, request):
+        return self._logout(request)
+
+    def post(self, request):
+        return self._logout(request)
+
+    def _logout(self, request):
+        if request.user.is_authenticated:
+            signout_user_tokens(request.user)
+            logout(request)
+        return Response(
+            {
+                "loggedOut": True,
+                "redirectUrl": settings.OIDC_LOGOUT_REDIRECT_URL,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class OIDCSessionView(APIView):
+    permission_classes = []
+
+    def get(self, request):
+        if not request.user.is_authenticated:
+            return Response({"authenticated": False}, status=status.HTTP_401_UNAUTHORIZED)
+
+        try:
+            identity = request.user.oidc_identity
+        except OIDCIdentity.DoesNotExist:
+            identity = None
+
+        payload = {
+            "authenticated": True,
+            "user": {
+                "id": request.user.pk,
+                "username": request.user.username,
+                "email": request.user.email,
+            },
+        }
+        if identity:
+            payload["oidc"] = {
+                "issuer": identity.issuer,
+                "subject": identity.subject,
+            }
+        return Response(payload, status=status.HTTP_200_OK)

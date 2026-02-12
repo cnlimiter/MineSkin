@@ -68,6 +68,8 @@ docker compose up --build
 - `GET /sessionserver/session/minecraft/profile/<uuid>`
 - `GET /api/oidc/login`
 - `GET /api/oidc/callback`
+- `POST /api/oidc/logout`
+- `GET /api/oidc/session`
 
 ## 4. OIDC 配置
 
@@ -79,6 +81,10 @@ OIDC_CLIENT_SECRET=your-client-secret
 OIDC_SERVER_METADATA_URL=https://issuer.example.com/.well-known/openid-configuration
 OIDC_SCOPE=openid profile email
 OIDC_REDIRECT_URI=http://localhost:8000/api/oidc/callback
+OIDC_AUTO_LINK_BY_EMAIL=true
+OIDC_REQUIRE_VERIFIED_EMAIL=true
+OIDC_AUTO_CREATE_USER=true
+OIDC_LOGOUT_REDIRECT_URL=
 ```
 
 ## 5. 下一步建议
