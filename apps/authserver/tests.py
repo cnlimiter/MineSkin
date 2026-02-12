@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -6,9 +7,10 @@ from django.test import override_settings
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import GameProfile
+from apps.accounts.models import GameProfile, YggdrasilToken
 
 
 class YggdrasilAuthTests(APITestCase):
@@ -32,6 +34,20 @@ class YggdrasilAuthTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("accessToken", response.data)
         self.assertIn("selectedProfile", response.data)
+
+    def test_authenticate_invalid_credentials_error_shape(self):
+        response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "wrong-password",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["error"], "ForbiddenOperationException")
+        self.assertIn("errorMessage", response.data)
+        self.assertEqual(response.data["cause"], "UserMigratedException")
 
     def test_refresh_validate_invalidate_flow(self):
         auth_response = self.client.post(
@@ -75,6 +91,16 @@ class YggdrasilAuthTests(APITestCase):
         )
         self.assertEqual(invalid_after_invalidate.status_code, 403)
 
+    def test_refresh_invalid_token_error_shape(self):
+        response = self.client.post(
+            reverse("yggdrasil-refresh"),
+            {"accessToken": "invalid-token", "clientToken": "invalid-client"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["error"], "ForbiddenOperationException")
+        self.assertEqual(response.data["cause"], "TokenExpiredException")
+
     def test_join_and_has_joined_by_server_id(self):
         auth_response = self.client.post(
             reverse("yggdrasil-authenticate"),
@@ -111,6 +137,74 @@ class YggdrasilAuthTests(APITestCase):
         )
         self.assertEqual(has_joined_response.status_code, 200)
         self.assertEqual(has_joined_response.data["id"], profile_id)
+
+    def test_join_with_wrong_profile_error_shape(self):
+        auth_response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "demo_password_123",
+            },
+            format="json",
+        )
+        self.assertEqual(auth_response.status_code, 200)
+        access_token = auth_response.data["accessToken"]
+        client_token = auth_response.data["clientToken"]
+
+        wrong_profile = "0" * 32
+        join_response = self.client.post(
+            reverse("yggdrasil-join"),
+            {
+                "accessToken": access_token,
+                "clientToken": client_token,
+                "selectedProfile": wrong_profile,
+                "serverId": "server-hash-123",
+            },
+            format="json",
+        )
+        self.assertEqual(join_response.status_code, 403)
+        self.assertEqual(join_response.data["error"], "ForbiddenOperationException")
+        self.assertEqual(join_response.data["cause"], "InvalidProfileException")
+
+    def test_has_joined_returns_204_when_join_expired(self):
+        auth_response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "demo_password_123",
+            },
+            format="json",
+        )
+        self.assertEqual(auth_response.status_code, 200)
+        access_token = auth_response.data["accessToken"]
+        client_token = auth_response.data["clientToken"]
+        profile_id = auth_response.data["selectedProfile"]["id"]
+        profile_name = auth_response.data["selectedProfile"]["name"]
+
+        join_response = self.client.post(
+            reverse("yggdrasil-join"),
+            {
+                "accessToken": access_token,
+                "clientToken": client_token,
+                "selectedProfile": profile_id,
+                "serverId": "server-expired-test",
+            },
+            format="json",
+        )
+        self.assertEqual(join_response.status_code, 204)
+
+        token_obj = YggdrasilToken.objects.filter(profile__name=profile_name, is_active=True).first()
+        token_obj.join_expires_at = timezone.now() - timedelta(seconds=1)
+        token_obj.save(update_fields=["join_expires_at", "updated_at"])
+
+        has_joined_response = self.client.get(
+            reverse("yggdrasil-has-joined"),
+            {
+                "username": profile_name,
+                "serverId": "server-expired-test",
+            },
+        )
+        self.assertEqual(has_joined_response.status_code, 204)
 
     def test_signout_revokes_all_user_tokens(self):
         auth_response = self.client.post(

@@ -46,6 +46,21 @@ def _get_or_create_profile(user) -> GameProfile:
     return GameProfile.objects.create(user=user, name=candidate)
 
 
+def _ygg_error(
+    error: str,
+    message: str,
+    http_status: int,
+    cause: str = "",
+):
+    payload = {
+        "error": error,
+        "errorMessage": message,
+    }
+    if cause:
+        payload["cause"] = cause
+    return Response(payload, status=http_status)
+
+
 class AuthenticateView(APIView):
     authentication_classes = []
     permission_classes = []
@@ -53,12 +68,10 @@ class AuthenticateView(APIView):
     def post(self, request):
         serializer = AuthenticateSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response(
-                {
-                    "error": "IllegalArgumentException",
-                    "errorMessage": "Invalid request payload.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+            return _ygg_error(
+                error="IllegalArgumentException",
+                message="Invalid request payload.",
+                http_status=status.HTTP_400_BAD_REQUEST,
             )
 
         user = authenticate(
@@ -67,12 +80,11 @@ class AuthenticateView(APIView):
             password=serializer.validated_data["password"],
         )
         if user is None:
-            return Response(
-                {
-                    "error": "ForbiddenOperationException",
-                    "errorMessage": "Invalid credentials. Invalid username or password.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return _ygg_error(
+                error="ForbiddenOperationException",
+                message="Invalid credentials. Invalid username or password.",
+                cause="UserMigratedException",
+                http_status=status.HTTP_403_FORBIDDEN,
             )
 
         profile = _get_or_create_profile(user)
@@ -138,12 +150,10 @@ class RefreshView(APIView):
     def post(self, request):
         serializer = RefreshSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response(
-                {
-                    "error": "IllegalArgumentException",
-                    "errorMessage": "Invalid request payload.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+            return _ygg_error(
+                error="IllegalArgumentException",
+                message="Invalid request payload.",
+                http_status=status.HTTP_400_BAD_REQUEST,
             )
 
         refreshed = refresh_token(
@@ -151,12 +161,11 @@ class RefreshView(APIView):
             client_token=serializer.validated_data.get("clientToken"),
         )
         if refreshed is None:
-            return Response(
-                {
-                    "error": "ForbiddenOperationException",
-                    "errorMessage": "Invalid token.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return _ygg_error(
+                error="ForbiddenOperationException",
+                message="Invalid token.",
+                cause="TokenExpiredException",
+                http_status=status.HTTP_403_FORBIDDEN,
             )
 
         token_record, access_token, client_token = refreshed
@@ -214,12 +223,10 @@ class JoinView(APIView):
     def post(self, request):
         serializer = JoinSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response(
-                {
-                    "error": "IllegalArgumentException",
-                    "errorMessage": "Invalid request payload.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+            return _ygg_error(
+                error="IllegalArgumentException",
+                message="Invalid request payload.",
+                http_status=status.HTTP_400_BAD_REQUEST,
             )
 
         success = join_server(
@@ -229,12 +236,11 @@ class JoinView(APIView):
             client_token=serializer.validated_data.get("clientToken"),
         )
         if not success:
-            return Response(
-                {
-                    "error": "ForbiddenOperationException",
-                    "errorMessage": "Invalid token or profile.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
+            return _ygg_error(
+                error="ForbiddenOperationException",
+                message="Invalid token or profile.",
+                cause="InvalidProfileException",
+                http_status=status.HTTP_403_FORBIDDEN,
             )
         return Response({}, status=status.HTTP_204_NO_CONTENT)
 
@@ -246,7 +252,11 @@ class SignoutView(APIView):
     def post(self, request):
         serializer = SignoutSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({}, status=status.HTTP_403_FORBIDDEN)
+            return _ygg_error(
+                error="ForbiddenOperationException",
+                message="Invalid credentials payload.",
+                http_status=status.HTTP_403_FORBIDDEN,
+            )
 
         user = authenticate(
             request=request,
@@ -254,7 +264,12 @@ class SignoutView(APIView):
             password=serializer.validated_data["password"],
         )
         if user is None:
-            return Response({}, status=status.HTTP_403_FORBIDDEN)
+            return _ygg_error(
+                error="ForbiddenOperationException",
+                message="Invalid credentials. Invalid username or password.",
+                cause="UserMigratedException",
+                http_status=status.HTTP_403_FORBIDDEN,
+            )
 
         signout_user_tokens(user)
         return Response({}, status=status.HTTP_204_NO_CONTENT)
