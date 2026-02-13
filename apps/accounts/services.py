@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import secrets
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import PointTransaction, UserProgress
+from .models import GameProfile, PointTransaction, UserProgress
 
 User = get_user_model()
 
@@ -183,3 +185,51 @@ def progress_payload(user: User, history_limit: int = 100) -> dict:
             "skinUsed": POINT_RULES[PointTransaction.ACTION_SKIN_USED],
         },
     }
+
+
+def _generate_game_password() -> str:
+    # 尽量避免用户手动自定义口令导致“全平台唯一”冲突；统一由系统生成并只展示一次。
+    return secrets.token_urlsafe(18)
+
+
+@transaction.atomic
+def create_game_profile(
+    *,
+    user: User,
+    name: str,
+    role: str = GameProfile.ROLE_PLAYER,
+    is_enabled: bool = True,
+) -> tuple[GameProfile, str]:
+    # 默认账号：若该用户还没有任何 profile，则本次创建自动设为 default。
+    is_default = not GameProfile.objects.filter(user=user).exists()
+
+    for _ in range(5):
+        raw_password = _generate_game_password()
+        profile = GameProfile(
+            user=user,
+            name=name,
+            role=role,
+            is_enabled=is_enabled,
+            is_default=is_default,
+        )
+        profile.set_game_password(raw_password)
+        try:
+            profile.save()
+        except IntegrityError:
+            # 主要用于处理极低概率的口令指纹唯一性冲突。
+            continue
+        return profile, raw_password
+    raise IntegrityError("Failed to create unique game password after retries.")
+
+
+@transaction.atomic
+def reset_game_profile_password(*, profile: GameProfile) -> str:
+    for _ in range(5):
+        raw_password = _generate_game_password()
+        profile.set_game_password(raw_password)
+        try:
+            profile.save(update_fields=["game_password_hash", "game_password_fingerprint", "updated_at"])
+        except IntegrityError:
+            continue
+        return raw_password
+    raise IntegrityError("Failed to generate unique password after retries.")

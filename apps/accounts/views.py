@@ -1,4 +1,5 @@
 import uuid
+from django.db import transaction
 from django.db.models import F
 
 from rest_framework import status
@@ -6,9 +7,14 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.authserver.services import revoke_profile_tokens
+
 from .models import GameProfile, PointTransaction, SkinLibraryItem
 from .serializers import (
+    ConfirmSerializer,
     GameProfileSerializer,
+    GameProfileCreateSerializer,
+    GameProfileUpdateSerializer,
     ProfileTexturesUpdateSerializer,
     SkinBindSerializer,
     SkinLibrarySerializer,
@@ -16,7 +22,7 @@ from .serializers import (
     SkinUploadSerializer,
     UserProgressSerializer,
 )
-from .services import award_points, progress_payload
+from .services import award_points, create_game_profile, progress_payload, reset_game_profile_password
 
 
 def _parse_profile_uuid(profile_id: str) -> uuid.UUID | None:
@@ -45,6 +51,153 @@ class MyProfilesView(APIView):
         profiles = GameProfile.objects.filter(user=request.user).order_by("name")
         serializer = GameProfileSerializer(profiles, many=True)
         return Response({"profiles": serializer.data}, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        serializer = GameProfileCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        profile, raw_password = create_game_profile(
+            user=request.user,
+            name=serializer.validated_data["name"],
+        )
+        return Response(
+            {
+                "profile": GameProfileSerializer(profile).data,
+                "gamePassword": raw_password,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProfileDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, profile_id: str):
+        profile_uuid = _parse_profile_uuid(profile_id)
+        if profile_uuid is None:
+            return Response({"error": "Invalid profile id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = GameProfile.objects.select_related("user").filter(uuid=profile_uuid).first()
+        if profile is None:
+            return Response({"error": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        if profile.user_id != request.user.id and not request.user.is_staff:
+            return Response({"error": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = GameProfileUpdateSerializer(data=request.data, context={"profile": profile})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        if "name" in serializer.validated_data:
+            profile.name = serializer.validated_data["name"]
+        profile.save(update_fields=["name", "updated_at"])
+        return Response(GameProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+
+class ProfileSetDefaultView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, profile_id: str):
+        profile_uuid = _parse_profile_uuid(profile_id)
+        if profile_uuid is None:
+            return Response({"error": "Invalid profile id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = GameProfile.objects.select_related("user").filter(uuid=profile_uuid).first()
+        if profile is None:
+            return Response({"error": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        if profile.user_id != request.user.id and not request.user.is_staff:
+            return Response({"error": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
+
+        with transaction.atomic():
+            GameProfile.objects.filter(user=profile.user, is_default=True).update(is_default=False)
+            if not profile.is_default:
+                profile.is_default = True
+                profile.save(update_fields=["is_default", "updated_at"])
+
+        return Response(GameProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+
+class ProfileToggleEnabledView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, profile_id: str):
+        profile_uuid = _parse_profile_uuid(profile_id)
+        if profile_uuid is None:
+            return Response({"error": "Invalid profile id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = GameProfile.objects.select_related("user").filter(uuid=profile_uuid).first()
+        if profile is None:
+            return Response({"error": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        if profile.user_id != request.user.id and not request.user.is_staff:
+            return Response({"error": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
+
+        is_enabled = request.data.get("isEnabled")
+        if not isinstance(is_enabled, bool):
+            return Response({"error": "isEnabled must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile.is_enabled = is_enabled
+        profile.save(update_fields=["is_enabled", "updated_at"])
+        if not is_enabled:
+            revoke_profile_tokens(profile)
+        return Response(GameProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+
+class ProfileResetPasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, profile_id: str):
+        profile_uuid = _parse_profile_uuid(profile_id)
+        if profile_uuid is None:
+            return Response({"error": "Invalid profile id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = GameProfile.objects.select_related("user").filter(uuid=profile_uuid).first()
+        if profile is None:
+            return Response({"error": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        if profile.user_id != request.user.id and not request.user.is_staff:
+            return Response({"error": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
+
+        raw_password = reset_game_profile_password(profile=profile)
+        revoke_profile_tokens(profile)
+        return Response(
+            {
+                "profile": GameProfileSerializer(profile).data,
+                "gamePassword": raw_password,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProfileDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, profile_id: str):
+        profile_uuid = _parse_profile_uuid(profile_id)
+        if profile_uuid is None:
+            return Response({"error": "Invalid profile id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = GameProfile.objects.select_related("user").filter(uuid=profile_uuid).first()
+        if profile is None:
+            return Response({"error": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        if profile.user_id != request.user.id and not request.user.is_staff:
+            return Response({"error": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = ConfirmSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        if not serializer.validated_data["confirm"]:
+            return Response({"error": "Confirmation required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        owner = profile.user
+        was_default = profile.is_default
+        profile.delete()
+
+        if was_default:
+            replacement = GameProfile.objects.filter(user=owner).order_by("created_at").first()
+            if replacement is not None:
+                replacement.is_default = True
+                replacement.save(update_fields=["is_default", "updated_at"])
+
+        return Response({}, status=status.HTTP_204_NO_CONTENT)
 
 
 class ProfileTexturesUpdateView(APIView):

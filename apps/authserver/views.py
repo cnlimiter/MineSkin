@@ -76,7 +76,7 @@ def _get_or_create_profile(user) -> GameProfile:
         suffix_str = str(suffix)
         candidate = f"{base_name[: 16 - len(suffix_str)]}{suffix_str}"
         suffix += 1
-    profile = GameProfile.objects.create(user=user, name=candidate)
+    profile = GameProfile.objects.create(user=user, name=candidate, is_default=True)
     # 兼容旧逻辑：首次自动创建 profile 时生成随机游戏口令（不对外暴露，后续可在用户中心重置）。
     profile.set_game_password(secrets.token_urlsafe(18))
     profile.save(update_fields=["game_password_hash", "game_password_fingerprint", "updated_at"])

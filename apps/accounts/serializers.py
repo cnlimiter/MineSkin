@@ -1,4 +1,5 @@
 import struct
+import re
 
 from rest_framework import serializers
 
@@ -7,10 +8,15 @@ from .models import GameProfile, SkinLibraryItem
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_SKIN_FILE_SIZE = 2 * 1024 * 1024
 ALLOWED_DIMS = {(64, 64), (128, 128)}
+MC_NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 
 
 class GameProfileSerializer(serializers.ModelSerializer):
     id = serializers.CharField(source="uuid.hex", read_only=True)
+    role = serializers.CharField(read_only=True)
+    isEnabled = serializers.BooleanField(source="is_enabled", read_only=True)
+    isDefault = serializers.BooleanField(source="is_default", read_only=True)
+    lastUsedAt = serializers.DateTimeField(source="last_used_at", read_only=True)
     skinUrl = serializers.CharField(source="skin_url", read_only=True)
     capeUrl = serializers.CharField(source="cape_url", read_only=True)
     boundSkinId = serializers.CharField(source="bound_skin.uuid.hex", read_only=True)
@@ -18,7 +24,54 @@ class GameProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = GameProfile
-        fields = ["id", "name", "skinUrl", "capeUrl", "boundSkinId", "updatedAt"]
+        fields = [
+            "id",
+            "name",
+            "role",
+            "isEnabled",
+            "isDefault",
+            "lastUsedAt",
+            "skinUrl",
+            "capeUrl",
+            "boundSkinId",
+            "updatedAt",
+        ]
+
+
+class GameProfileCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=16)
+
+    def validate_name(self, value: str) -> str:
+        value = (value or "").strip()
+        if not MC_NAME_RE.fullmatch(value):
+            raise serializers.ValidationError("游戏名称不符合 Minecraft 规范（3-16 位，字母/数字/下划线）。")
+        if GameProfile.objects.filter(name=value).exists():
+            raise serializers.ValidationError("该游戏名称已被占用。")
+        return value
+
+
+class GameProfileUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, max_length=16)
+
+    def validate_name(self, value: str) -> str:
+        value = (value or "").strip()
+        if not MC_NAME_RE.fullmatch(value):
+            raise serializers.ValidationError("游戏名称不符合 Minecraft 规范（3-16 位，字母/数字/下划线）。")
+        current: GameProfile | None = self.context.get("profile")
+        if current is not None and current.name == value:
+            return value
+        if GameProfile.objects.filter(name=value).exists():
+            raise serializers.ValidationError("该游戏名称已被占用。")
+        return value
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("至少需要提供一个可更新字段。")
+        return attrs
+
+
+class ConfirmSerializer(serializers.Serializer):
+    confirm = serializers.BooleanField()
 
 
 class ProfileTexturesUpdateSerializer(serializers.Serializer):

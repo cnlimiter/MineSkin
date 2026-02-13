@@ -1,5 +1,6 @@
 import struct
 import zlib
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -26,12 +27,14 @@ class ProfileApiTests(APITestCase):
         self.profile = GameProfile.objects.create(
             user=self.user,
             name="OwnerProfile",
+            is_default=True,
             skin_url="https://example.com/old-skin.png",
             cape_url="https://example.com/old-cape.png",
         )
         self.other_profile = GameProfile.objects.create(
             user=self.other_user,
             name="OtherProfile",
+            is_default=True,
         )
 
     @staticmethod
@@ -59,6 +62,122 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["profiles"]), 1)
         self.assertEqual(response.data["profiles"][0]["name"], "OwnerProfile")
+
+    def test_create_profile_returns_game_password(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("profiles-me"),
+            {"name": "NewProfile1"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("profile", response.data)
+        self.assertIn("gamePassword", response.data)
+        self.assertTrue(response.data["gamePassword"])
+
+        created = GameProfile.objects.get(uuid=uuid.UUID(hex=response.data["profile"]["id"]))
+        self.assertTrue(created.game_password_hash)
+        self.assertTrue(created.game_password_fingerprint)
+
+    def test_set_default_switches_default_profile(self):
+        self.client.force_login(self.user)
+        create_resp = self.client.post(
+            reverse("profiles-me"),
+            {"name": "AltProfile1"},
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        alt_id = create_resp.data["profile"]["id"]
+
+        set_default = self.client.post(
+            reverse("profiles-default", kwargs={"profile_id": alt_id}),
+            {},
+            format="json",
+        )
+        self.assertEqual(set_default.status_code, 200)
+        self.assertTrue(set_default.data["isDefault"])
+
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.is_default)
+
+    def test_toggle_enabled_revokes_tokens(self):
+        self.client.force_login(self.user)
+        auth = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {"username": self.user.username, "password": "owner_password_123"},
+            format="json",
+        )
+        self.assertEqual(auth.status_code, 200)
+        access_token = auth.data["accessToken"]
+        client_token = auth.data["clientToken"]
+        profile_id = auth.data["selectedProfile"]["id"]
+
+        disable = self.client.post(
+            reverse("profiles-enabled", kwargs={"profile_id": profile_id}),
+            {"isEnabled": False},
+            format="json",
+        )
+        self.assertEqual(disable.status_code, 200)
+        self.assertFalse(disable.data["isEnabled"])
+
+        validate = self.client.post(
+            reverse("yggdrasil-validate"),
+            {"accessToken": access_token, "clientToken": client_token},
+            format="json",
+        )
+        self.assertEqual(validate.status_code, 403)
+
+    def test_reset_password_revokes_tokens(self):
+        self.client.force_login(self.user)
+        auth = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {"username": self.user.username, "password": "owner_password_123"},
+            format="json",
+        )
+        self.assertEqual(auth.status_code, 200)
+        access_token = auth.data["accessToken"]
+        client_token = auth.data["clientToken"]
+        profile_id = auth.data["selectedProfile"]["id"]
+
+        reset = self.client.post(
+            reverse("profiles-reset-password", kwargs={"profile_id": profile_id}),
+            {},
+            format="json",
+        )
+        self.assertEqual(reset.status_code, 200)
+        self.assertIn("gamePassword", reset.data)
+        self.assertTrue(reset.data["gamePassword"])
+
+        validate = self.client.post(
+            reverse("yggdrasil-validate"),
+            {"accessToken": access_token, "clientToken": client_token},
+            format="json",
+        )
+        self.assertEqual(validate.status_code, 403)
+
+    def test_delete_profile_requires_confirm(self):
+        self.client.force_login(self.user)
+        create_resp = self.client.post(
+            reverse("profiles-me"),
+            {"name": "DeleteMe1"},
+            format="json",
+        )
+        profile_id = create_resp.data["profile"]["id"]
+
+        denied = self.client.post(
+            reverse("profiles-delete", kwargs={"profile_id": profile_id}),
+            {"confirm": False},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 400)
+
+        ok = self.client.post(
+            reverse("profiles-delete", kwargs={"profile_id": profile_id}),
+            {"confirm": True},
+            format="json",
+        )
+        self.assertEqual(ok.status_code, 204)
+        self.assertFalse(GameProfile.objects.filter(uuid=uuid.UUID(hex=profile_id)).exists())
 
     def test_patch_textures_updates_owned_profile(self):
         self.client.force_login(self.user)

@@ -5,6 +5,7 @@ import hmac
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 
@@ -30,6 +31,7 @@ class GameProfile(models.Model):
     uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True, db_index=True)
     role = models.CharField(max_length=32, choices=ROLE_CHOICES, default=ROLE_PLAYER, db_index=True)
     is_enabled = models.BooleanField(default=True, db_index=True)
+    is_default = models.BooleanField(default=False, db_index=True)
     game_password_hash = models.CharField(max_length=255, blank=True)
     # 全平台唯一性约束：指纹是确定性的（带 pepper 的 HMAC），用于唯一索引；真正校验仍使用哈希。
     game_password_fingerprint = models.CharField(max_length=64, blank=True, null=True, unique=True, db_index=True)
@@ -48,6 +50,13 @@ class GameProfile(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=Q(is_default=True),
+                name="uniq_default_game_profile_per_user",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.name}({self.user})"
