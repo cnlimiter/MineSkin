@@ -14,15 +14,14 @@ function applyMode(viewer, mode) {
     return;
   }
 
-  viewer.autoRotate = false;
-  viewer.animation = new IdleAnimation();
-
   if (mode === "walk") {
+    viewer.autoRotate = false;
     viewer.animation = new WalkingAnimation();
     return;
   }
 
   if (mode === "jump") {
+    viewer.autoRotate = false;
     viewer.animation = new FlyingAnimation();
     return;
   }
@@ -30,44 +29,98 @@ function applyMode(viewer, mode) {
   if (mode === "spin") {
     viewer.animation = new IdleAnimation();
     viewer.autoRotate = true;
+    return;
   }
+
+  viewer.autoRotate = false;
+  viewer.animation = new IdleAnimation();
 }
 
-export default function SkinPreview3D({ imageUrl, width = 300, height = 300, title = "3D 预览" }) {
+function getElementSize(el) {
+  if (!el) {
+    return { width: 0, height: 0 };
+  }
+
+  // Prefer clientWidth/clientHeight: stable and excludes borders.
+  return {
+    width: Math.max(0, Math.floor(el.clientWidth || 0)),
+    height: Math.max(0, Math.floor(el.clientHeight || 0))
+  };
+}
+
+export default function SkinPreview3D({
+  imageUrl,
+  width = 300,
+  height = 300,
+  title = "3D 预览",
+  interactive = true
+}) {
+  const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const viewerRef = useRef(null);
+
   const [mode, setMode] = useState("walk");
 
   const normalizedUrl = useMemo(() => (imageUrl || "").trim(), [imageUrl]);
+  const effectiveMode = interactive ? mode : "idle";
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) {
+    const container = containerRef.current;
+    if (!canvas || !container) {
       return;
     }
 
+    const fallbackWidth = typeof width === "number" ? width : 300;
+    const fallbackHeight = typeof height === "number" ? height : 300;
+
     const viewer = new SkinViewer({
       canvas,
-      width,
-      height
+      width: fallbackWidth,
+      height: fallbackHeight
     });
-
-    viewer.controls.enablePan = false;
-    viewer.controls.enableZoom = true;
-    viewer.controls.enableRotate = true;
 
     viewer.fov = DEFAULT_POSE.fov;
     viewer.zoom = DEFAULT_POSE.zoom;
     viewer.autoRotateSpeed = DEFAULT_POSE.autoRotateSpeed;
     viewer.autoRotate = DEFAULT_POSE.autoRotate;
 
+    viewer.controls.enablePan = false;
+    viewer.controls.enableRotate = interactive;
+    viewer.controls.enableZoom = interactive;
+    viewer.controls.enabled = interactive;
+
     viewerRef.current = viewer;
 
+    const updateSize = () => {
+      const { width: w, height: h } = getElementSize(container);
+      if (!w || !h) {
+        return;
+      }
+      viewer.width = w;
+      viewer.height = h;
+      viewer.render();
+    };
+
+    // First size sync after layout.
+    const raf = window.requestAnimationFrame(updateSize);
+
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => updateSize());
+      ro.observe(container);
+    }
+
     return () => {
+      window.cancelAnimationFrame(raf);
+      if (ro) {
+        ro.disconnect();
+      }
+
       viewerRef.current = null;
       viewer.dispose();
     };
-  }, []);
+  }, [interactive, width, height]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -75,32 +128,50 @@ export default function SkinPreview3D({ imageUrl, width = 300, height = 300, tit
       return;
     }
 
-    viewer.width = width;
-    viewer.height = height;
-  }, [width, height]);
+    applyMode(viewer, effectiveMode);
+    viewer.render();
 
-  useEffect(() => {
-    const viewer = viewerRef.current;
-    applyMode(viewer, mode);
-  }, [mode]);
+    if (!interactive) {
+      viewer.renderPaused = true;
+    } else {
+      viewer.renderPaused = false;
+    }
+  }, [effectiveMode, interactive]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) {
       return;
     }
+
+    viewer.renderPaused = false;
 
     if (normalizedUrl) {
-      void viewer.loadSkin(normalizedUrl).catch(() => {});
+      void viewer
+        .loadSkin(normalizedUrl)
+        .then(() => {
+          viewer.render();
+          if (!interactive) {
+            viewer.renderPaused = true;
+          }
+        })
+        .catch(() => {
+          viewer.render();
+        });
       return;
     }
 
     viewer.loadSkin(null);
-  }, [normalizedUrl]);
+    viewer.render();
+    if (!interactive) {
+      viewer.renderPaused = true;
+    }
+  }, [normalizedUrl, interactive]);
 
   const reset = () => {
     const viewer = viewerRef.current;
     setMode("walk");
+
     if (!viewer) {
       return;
     }
@@ -111,12 +182,14 @@ export default function SkinPreview3D({ imageUrl, width = 300, height = 300, tit
     viewer.zoom = DEFAULT_POSE.zoom;
     viewer.resetCameraPose();
     applyMode(viewer, "walk");
+    viewer.render();
   };
 
   return (
     <Stack spacing={1.5}>
       {title ? <Typography variant="subtitle2">{title}</Typography> : null}
       <Box
+        ref={containerRef}
         sx={{
           width,
           height,
@@ -157,13 +230,16 @@ export default function SkinPreview3D({ imageUrl, width = 300, height = 300, tit
           </Box>
         ) : null}
       </Box>
-      <ButtonGroup size="small" variant="outlined">
-        <Button onClick={() => setMode("walk")}>行走</Button>
-        <Button onClick={() => setMode("jump")}>跳跃</Button>
-        <Button onClick={() => setMode("spin")}>旋转</Button>
-        <Button onClick={() => setMode("idle")}>站立</Button>
-        <Button onClick={reset}>重置</Button>
-      </ButtonGroup>
+
+      {interactive ? (
+        <ButtonGroup size="small" variant="outlined">
+          <Button onClick={() => setMode("walk")}>行走</Button>
+          <Button onClick={() => setMode("jump")}>跳跃</Button>
+          <Button onClick={() => setMode("spin")}>旋转</Button>
+          <Button onClick={() => setMode("idle")}>站立</Button>
+          <Button onClick={reset}>重置</Button>
+        </ButtonGroup>
+      ) : null}
     </Stack>
   );
 }
