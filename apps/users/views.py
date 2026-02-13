@@ -89,6 +89,99 @@ def _extract_userinfo(client, token: dict) -> dict:
     return {}
 
 
+def _normalize_auth_source(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if not normalized:
+        return ""
+    normalized = normalized.replace("_", "-").replace(" ", "-")
+    while "--" in normalized:
+        normalized = normalized.replace("--", "-")
+    return normalized
+
+
+def _source_from_issuer(issuer: str) -> str | None:
+    normalized = str(issuer or "").strip().lower()
+    if not normalized:
+        return None
+    if "github" in normalized:
+        return "github"
+    if (
+        "microsoft" in normalized
+        or "login.microsoftonline.com" in normalized
+        or "live.com" in normalized
+        or "azure" in normalized
+        or "entra" in normalized
+    ):
+        return "microsoft"
+    return None
+
+
+def _collect_auth_sources(value, output: set[str]) -> None:
+    if isinstance(value, str):
+        normalized = _normalize_auth_source(value)
+        if normalized:
+            output.add(normalized)
+        return
+
+    if isinstance(value, dict):
+        for key in (
+            "id",
+            "identifier",
+            "source",
+            "sourceId",
+            "source_id",
+            "provider",
+            "providerId",
+            "provider_id",
+            "name",
+            "type",
+        ):
+            nested = value.get(key)
+            if isinstance(nested, str):
+                normalized = _normalize_auth_source(nested)
+                if normalized:
+                    output.add(normalized)
+        return
+
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            _collect_auth_sources(item, output)
+
+
+def _extract_auth_sources(userinfo: dict) -> list[str]:
+    if not isinstance(userinfo, dict):
+        return []
+
+    parsed_sources: set[str] = set()
+    source_keys = (
+        "authSources",
+        "auth_sources",
+        "sources",
+        "sourceIds",
+        "source_ids",
+        "providerIds",
+        "provider_ids",
+        "providers",
+        "socialProviders",
+        "social_providers",
+        "linkedProviders",
+        "linked_providers",
+        "identities",
+        "linkedAccounts",
+        "linked_accounts",
+    )
+    for key in source_keys:
+        if key in userinfo:
+            _collect_auth_sources(userinfo.get(key), parsed_sources)
+
+    if not parsed_sources:
+        issuer_source = _source_from_issuer(userinfo.get("iss", ""))
+        if issuer_source:
+            parsed_sources.add(issuer_source)
+
+    return sorted(parsed_sources)
+
+
 def _resolve_or_create_user(issuer: str, subject: str, userinfo: dict):
     identity = OIDCIdentity.objects.select_related("user").filter(issuer=issuer, subject=subject).first()
     email = (userinfo.get("email") or "").strip()
@@ -298,6 +391,8 @@ class OIDCCallbackView(APIView):
         award_points(user=user, action=PointTransaction.ACTION_DAILY_LOGIN, metadata={"source": "oidc"})
         request.session["oidc_subject"] = subject
         request.session["oidc_issuer"] = issuer
+        auth_sources = _extract_auth_sources(userinfo)
+        request.session["oidc_auth_sources"] = auth_sources
         if next_url:
             return HttpResponseRedirect(next_url)
         return Response(
@@ -313,6 +408,7 @@ class OIDCCallbackView(APIView):
                     "createdUser": created_user,
                     "linkedByEmail": linked_by_email,
                 },
+                "authSources": auth_sources,
                 "profile": _user_profile_payload(request, user),
             },
             status=status.HTTP_200_OK,
@@ -354,6 +450,23 @@ class OIDCSessionView(APIView):
         except OIDCIdentity.DoesNotExist:
             identity = None
 
+        auth_sources = request.session.get("oidc_auth_sources")
+        parsed_sources: set[str] = set()
+        if isinstance(auth_sources, (list, tuple, set)):
+            for item in auth_sources:
+                normalized = _normalize_auth_source(item)
+                if normalized:
+                    parsed_sources.add(normalized)
+        elif isinstance(auth_sources, str):
+            normalized = _normalize_auth_source(auth_sources)
+            if normalized:
+                parsed_sources.add(normalized)
+
+        if not parsed_sources and identity:
+            issuer_source = _source_from_issuer(identity.issuer)
+            if issuer_source:
+                parsed_sources.add(issuer_source)
+
         payload = {
             "authenticated": True,
             "user": {
@@ -362,6 +475,7 @@ class OIDCSessionView(APIView):
                 "email": request.user.email,
             },
             "profile": _user_profile_payload(request, request.user),
+            "authSources": sorted(parsed_sources),
         }
         if identity:
             payload["oidc"] = {

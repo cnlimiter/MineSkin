@@ -10,7 +10,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import GameProfile, PointTransaction, UserProgress, YggdrasilToken
 from datetime import timedelta
-from .models import UserProfile
+from .models import OIDCIdentity, UserProfile
 
 
 @override_settings(
@@ -87,6 +87,7 @@ class OIDCTests(APITestCase):
                 "email": "new-user@example.com",
                 "email_verified": True,
                 "preferred_username": "new_oidc_user",
+                "authSources": ["github", "microsoft"],
             }
         }
         build_client.return_value = mock_client
@@ -95,6 +96,7 @@ class OIDCTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["binding"]["createdUser"])
         self.assertFalse(response.data["binding"]["linkedByEmail"])
+        self.assertEqual(response.data["authSources"], ["github", "microsoft"])
         self.assertEqual(get_user_model().objects.count(), 1)
         user = get_user_model().objects.get(username="new_oidc_user")
         progress = UserProgress.objects.get(user=user)
@@ -221,6 +223,40 @@ class OIDCTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("csrftoken", response.cookies)
         self.assertIn("profile", response.data)
+        self.assertIn("authSources", response.data)
+
+    def test_session_endpoint_returns_auth_sources_from_session(self):
+        user = get_user_model().objects.create_user(
+            username="source_user",
+            email="source@example.com",
+            password="pwd12345678",
+        )
+        self.client.force_login(user)
+        session = self.client.session
+        session["oidc_auth_sources"] = ["GitHub", "microsoft"]
+        session.save()
+
+        response = self.client.get(reverse("oidc-session"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["authSources"], ["github", "microsoft"])
+
+    def test_session_endpoint_fallbacks_auth_source_from_issuer(self):
+        user = get_user_model().objects.create_user(
+            username="issuer_user",
+            email="issuer@example.com",
+            password="pwd12345678",
+        )
+        OIDCIdentity.objects.create(
+            user=user,
+            issuer="https://login.microsoftonline.com/common/v2.0",
+            subject="issuer-sub-1",
+            email=user.email,
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("oidc-session"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["authSources"], ["microsoft"])
 
     def test_profile_endpoint_supports_nickname_and_avatar(self):
         user = get_user_model().objects.create_user(

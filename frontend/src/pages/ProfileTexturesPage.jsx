@@ -34,7 +34,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import PreviewIcon from "@mui/icons-material/Preview";
 import Grid from "@mui/material/Grid2";
 
-import SkinPreview3D from "../components/SkinPreview3D";
+import SkinPreview3D from "../features/console/components/SkinPreview3D.jsx";
 import {
   bindSkin,
   createProfile,
@@ -120,7 +120,7 @@ export default function ProfileTexturesPage() {
         fetchProfiles(),
         fetchProgress(),
         fetchMySkins("created"),
-        fetchSkinLibrary({ scope: "all", sort: "popular" })
+        fetchSkinLibrary({ scope: "public", sort: "popular" })
       ]);
 
       const profileList = profilePayload.profiles || [];
