@@ -106,6 +106,25 @@ class ProfileApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 201)
 
+    def test_create_profile_respects_level_quota(self):
+        self.client.force_login(self.user)
+
+        first = self.client.post(
+            reverse("profiles-me"),
+            {"name": "QuotaUserA"},
+            format="json",
+        )
+        self.assertEqual(first.status_code, 201)
+
+        blocked = self.client.post(
+            reverse("profiles-me"),
+            {"name": "QuotaUserB"},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("error", blocked.data)
+        self.assertIn("最多可创建 2 个游戏账号", blocked.data["error"])
+
     def test_set_default_switches_default_profile(self):
         self.client.force_login(self.user)
         create_resp = self.client.post(

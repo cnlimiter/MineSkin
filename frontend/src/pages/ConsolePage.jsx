@@ -80,6 +80,14 @@ const NAV_ITEMS = [
   { id: "points", label: "积分等级", icon: <EmojiEventsIcon fontSize="small" /> }
 ];
 
+const PROFILE_LIMIT_FALLBACK = {
+  1: 2,
+  2: 3,
+  3: 5,
+  4: 8,
+  5: 10
+};
+
 function buildDraft(profiles) {
   const next = {};
   const bindMap = {};
@@ -201,6 +209,48 @@ export default function ConsolePage() {
     return librarySkins.filter((item) => item.name.toLowerCase().includes(keyword));
   }, [librarySearch, librarySkins]);
 
+  const profileQuota = useMemo(() => {
+    const rules = progress?.rules || {};
+    const rawLimitMap = rules.profileCreationLimitByLevel || PROFILE_LIMIT_FALLBACK;
+    const normalizedLimitMap = Object.entries(rawLimitMap).reduce((acc, [level, limit]) => {
+      const parsedLevel = Number(level);
+      const parsedLimit = Number(limit);
+      if (Number.isFinite(parsedLevel) && Number.isFinite(parsedLimit) && parsedLimit > 0) {
+        acc[parsedLevel] = parsedLimit;
+      }
+      return acc;
+    }, {});
+
+    const availableLevels = Object.keys(normalizedLimitMap)
+      .map(Number)
+      .filter((value) => Number.isFinite(value))
+      .sort((a, b) => a - b);
+
+    const currentLevel = Number(progress?.level || 1);
+    const fallbackLimit = availableLevels.length
+      ? normalizedLimitMap[currentLevel] ?? normalizedLimitMap[availableLevels[availableLevels.length - 1]]
+      : PROFILE_LIMIT_FALLBACK[1];
+
+    const limit = Number.isFinite(Number(rules.profileCreationLimit))
+      ? Number(rules.profileCreationLimit)
+      : fallbackLimit;
+    const used = Number.isFinite(Number(rules.profileCreationUsed)) ? Number(rules.profileCreationUsed) : profiles.length;
+    const remainingRaw = Number.isFinite(Number(rules.profileCreationRemaining))
+      ? Number(rules.profileCreationRemaining)
+      : limit - used;
+    const remaining = Math.max(0, remainingRaw);
+    const reached =
+      typeof rules.profileCreationLimitReached === "boolean" ? rules.profileCreationLimitReached : remaining <= 0;
+
+    return {
+      level: currentLevel,
+      limit: Math.max(1, limit),
+      used: Math.max(0, used),
+      remaining,
+      reached
+    };
+  }, [progress, profiles.length]);
+
   const closeDrawerIfMobile = () => {
     if (!isDesktop) {
       setMobileDrawerOpen(false);
@@ -237,6 +287,10 @@ export default function ConsolePage() {
   };
 
   const handleCreateGameProfile = async () => {
+    if (profileQuota.reached) {
+      setError(`当前等级最多可创建 ${profileQuota.limit} 个游戏账号，请先提升等级。`);
+      return;
+    }
     const name = createProfileName.trim();
     if (!name) {
       setError("请填写游戏名称。");
@@ -507,9 +561,6 @@ export default function ConsolePage() {
     <Box sx={{ height: "100%", bgcolor: "#222d32", color: "#b8c7ce" }}>
       <Box sx={{ px: 2, py: 2, borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
         <Typography sx={{ fontWeight: 800, letterSpacing: 0.4, color: "#ffffff" }}>MineSkin</Typography>
-        <Typography variant="caption" sx={{ opacity: 0.8 }}>
-          Console
-        </Typography>
       </Box>
 
       <Box sx={{ px: 2, py: 2 }}>
@@ -677,24 +728,101 @@ export default function ConsolePage() {
           {nav === "profiles" ? (
             <Container maxWidth="xl" disableGutters>
               <Stack spacing={2}>
-                <Paper sx={{ p: 2 }}>
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: { xs: 2, md: 3 },
+                    borderRadius: 3,
+                    background: "linear-gradient(135deg, rgba(25,118,210,0.08), rgba(2,136,209,0.02))"
+                  }}
+                >
                   <Stack
                     direction={{ xs: "column", sm: "row" }}
                     alignItems={{ sm: "center" }}
                     justifyContent="space-between"
-                    spacing={1}
+                    spacing={2}
                   >
-                    <Box>
-                      <Typography variant="h6">角色与纹理</Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        每个角色都在列表项内完成账号管理、皮肤绑定与纹理 URL 维护。
+                    <Stack spacing={1}>
+                      <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                        角色与纹理管理
                       </Typography>
-                    </Box>
-                    <Button variant="contained" onClick={() => setCreateProfileOpen(true)}>
+                      <Typography variant="body2" color="text.secondary">
+                        角色操作、皮肤绑定与纹理 URL 都在列表项内完成，支持一站式管理。
+                      </Typography>
+                      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                        <Chip size="small" color="primary" label={`等级 Lv.${profileQuota.level}`} />
+                        <Chip size="small" variant="outlined" label={`已创建 ${profileQuota.used}/${profileQuota.limit}`} />
+                        <Chip
+                          size="small"
+                          color={profileQuota.reached ? "warning" : "success"}
+                          label={`剩余名额 ${profileQuota.remaining}`}
+                        />
+                      </Stack>
+                    </Stack>
+                    <Button variant="contained" size="large" onClick={() => setCreateProfileOpen(true)} disabled={profileQuota.reached}>
                       创建游戏账号
                     </Button>
                   </Stack>
                 </Paper>
+
+                <Grid container spacing={2}>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <Card variant="outlined">
+                      <CardContent>
+                        <Typography variant="overline" color="text.secondary">
+                          当前等级
+                        </Typography>
+                        <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                          Lv.{profileQuota.level}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <Card variant="outlined">
+                      <CardContent>
+                        <Typography variant="overline" color="text.secondary">
+                          可创建上限
+                        </Typography>
+                        <Typography variant="h5" sx={{ fontWeight: 800 }}>
+                          {profileQuota.limit}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <Card variant="outlined">
+                      <CardContent>
+                        <Typography variant="overline" color="text.secondary">
+                          剩余名额
+                        </Typography>
+                        <Typography variant="h5" sx={{ fontWeight: 800, color: profileQuota.reached ? "warning.main" : "success.main" }}>
+                          {profileQuota.remaining}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                </Grid>
+
+                {profileQuota.reached ? (
+                  <Alert
+                    severity="warning"
+                    action={
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => {
+                          setNav("points");
+                          closeDrawerIfMobile();
+                        }}
+                      >
+                        去提升等级
+                      </Button>
+                    }
+                  >
+                    当前等级最多可创建 {profileQuota.limit} 个游戏账号，你已达到上限。
+                  </Alert>
+                ) : null}
 
                 {!profiles.length ? (
                   <Paper sx={{ p: 3 }}>
@@ -1118,10 +1246,10 @@ export default function ConsolePage() {
               label="游戏名称"
               value={createProfileName}
               onChange={(event) => setCreateProfileName(event.target.value)}
-              helperText="3-16 位，字母/数字/下划线。创建后会生成仅展示一次的游戏口令。"
+              helperText={`3-16 位，字母/数字/下划线。当前等级最多 ${profileQuota.limit} 个，剩余 ${profileQuota.remaining} 个。`}
               fullWidth
             />
-            <Button variant="contained" onClick={handleCreateGameProfile} disabled={busy}>
+            <Button variant="contained" onClick={handleCreateGameProfile} disabled={busy || profileQuota.reached}>
               创建并生成口令
             </Button>
           </Stack>

@@ -36,6 +36,14 @@ POINT_RULES = {
     PointTransaction.ACTION_SKIN_USED: {"points": 2, "daily_limit": 5},
 }
 
+PROFILE_CREATE_LIMIT_BY_LEVEL = {
+    1: 2,
+    2: 3,
+    3: 5,
+    4: 8,
+    5: 10,
+}
+
 
 @dataclass(frozen=True)
 class AwardResult:
@@ -58,6 +66,21 @@ def _next_level_threshold(level: int) -> int | None:
         if candidate > level:
             return LEVEL_THRESHOLDS[candidate]
     return None
+
+
+def _profile_create_limit_for_level(level: int) -> int:
+    if level in PROFILE_CREATE_LIMIT_BY_LEVEL:
+        return PROFILE_CREATE_LIMIT_BY_LEVEL[level]
+    if level < min(PROFILE_CREATE_LIMIT_BY_LEVEL):
+        return PROFILE_CREATE_LIMIT_BY_LEVEL[min(PROFILE_CREATE_LIMIT_BY_LEVEL)]
+    return PROFILE_CREATE_LIMIT_BY_LEVEL[max(PROFILE_CREATE_LIMIT_BY_LEVEL)]
+
+
+def _profile_create_quota_for_user(user: User, *, level: int) -> tuple[int, int, int]:
+    limit = _profile_create_limit_for_level(level)
+    used = GameProfile.objects.filter(user=user).count()
+    remaining = max(limit - used, 0)
+    return limit, used, remaining
 
 
 def get_or_create_progress(user: User) -> UserProgress:
@@ -151,6 +174,10 @@ def award_points(user: User, action: str, metadata: dict | None = None) -> Award
 
 def progress_payload(user: User, history_limit: int = 100) -> dict:
     progress = get_or_create_progress(user)
+    profile_limit, profile_used, profile_remaining = _profile_create_quota_for_user(
+        user,
+        level=progress.level,
+    )
     next_threshold = _next_level_threshold(progress.level)
     current_threshold = LEVEL_THRESHOLDS.get(progress.level, 0)
     if next_threshold is None:
@@ -183,6 +210,11 @@ def progress_payload(user: User, history_limit: int = 100) -> dict:
             "skinUpload": POINT_RULES[PointTransaction.ACTION_SKIN_UPLOAD],
             "profileBind": POINT_RULES[PointTransaction.ACTION_PROFILE_BIND],
             "skinUsed": POINT_RULES[PointTransaction.ACTION_SKIN_USED],
+            "profileCreationLimitByLevel": PROFILE_CREATE_LIMIT_BY_LEVEL,
+            "profileCreationLimit": profile_limit,
+            "profileCreationUsed": profile_used,
+            "profileCreationRemaining": profile_remaining,
+            "profileCreationLimitReached": profile_remaining <= 0,
         },
     }
 
@@ -200,8 +232,13 @@ def create_game_profile(
     role: str = GameProfile.ROLE_PLAYER,
     is_enabled: bool = True,
 ) -> tuple[GameProfile, str]:
+    progress = get_or_create_progress(user)
+    profile_limit, profile_used, _ = _profile_create_quota_for_user(user, level=progress.level)
+    if profile_used >= profile_limit:
+        raise ValueError(f"当前等级最多可创建 {profile_limit} 个游戏账号，请先提升等级。")
+
     # 默认账号：若该用户还没有任何 profile，则本次创建自动设为 default。
-    is_default = not GameProfile.objects.filter(user=user).exists()
+    is_default = profile_used == 0
 
     for _ in range(5):
         raw_password = _generate_game_password()

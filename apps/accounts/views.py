@@ -57,10 +57,13 @@ class MyProfilesView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        profile, raw_password = create_game_profile(
-            user=request.user,
-            name=serializer.validated_data["name"],
-        )
+        try:
+            profile, raw_password = create_game_profile(
+                user=request.user,
+                name=serializer.validated_data["name"],
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {
                 "profile": GameProfileSerializer(profile).data,
