@@ -37,6 +37,8 @@ import Grid from "@mui/material/Grid2";
 import SkinPreview3D from "../components/SkinPreview3D";
 import {
   bindSkin,
+  createProfile,
+  deleteProfile,
   deleteSkin,
   fetchMySkins,
   fetchProfiles,
@@ -44,6 +46,10 @@ import {
   fetchSession,
   fetchSkinLibrary,
   logoutOidc,
+  renameProfile,
+  resetProfilePassword,
+  setDefaultProfile,
+  setProfileEnabled,
   unbindSkin,
   updateProfileTextures,
   updateSkin,
@@ -79,6 +85,18 @@ export default function ProfileTexturesPage() {
   const [bindMap, setBindMap] = useState({});
   const [librarySearch, setLibrarySearch] = useState("");
   const [previewSkin, setPreviewSkin] = useState(null);
+  const [createProfileOpen, setCreateProfileOpen] = useState(false);
+  const [createProfileName, setCreateProfileName] = useState("");
+  const [renameProfileState, setRenameProfileState] = useState({
+    open: false,
+    profile: null,
+    name: ""
+  });
+  const [passwordDialog, setPasswordDialog] = useState({
+    open: false,
+    title: "",
+    password: ""
+  });
   const [uploadState, setUploadState] = useState({
     name: "",
     description: "",
@@ -170,6 +188,131 @@ export default function ProfileTexturesPage() {
       await loadData();
     } catch (err) {
       setError(err.message || "保存失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateGameProfile = async () => {
+    const name = createProfileName.trim();
+    if (!name) {
+      setError("请填写游戏名称。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const payload = await createProfile(name);
+      setCreateProfileOpen(false);
+      setCreateProfileName("");
+      setPasswordDialog({
+        open: true,
+        title: `已创建游戏账号：${payload.profile?.name || name}`,
+        password: payload.gamePassword || ""
+      });
+      setSuccess("游戏账号已创建。请保存一次性展示的游戏口令。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "创建游戏账号失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameGameProfile = async () => {
+    const profile = renameProfileState.profile;
+    const name = renameProfileState.name.trim();
+    if (!profile) {
+      return;
+    }
+    if (!name) {
+      setError("请填写新的游戏名称。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await renameProfile(profile.id, name);
+      setRenameProfileState({ open: false, profile: null, name: "" });
+      setSuccess("游戏名称已更新。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "修改游戏名称失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetDefault = async (profile) => {
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await setDefaultProfile(profile.id);
+      setSuccess(`已设置默认账号：${profile.name}`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || "设置默认账号失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleProfileEnabled = async (profile, nextEnabled) => {
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await setProfileEnabled(profile.id, Boolean(nextEnabled));
+      setSuccess(`账号状态已更新：${profile.name}`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || "更新账号状态失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetGamePassword = async (profile) => {
+    const ok = window.confirm(`确认重置游戏口令吗？重置后旧口令将失效：${profile.name}`);
+    if (!ok) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const payload = await resetProfilePassword(profile.id);
+      setPasswordDialog({
+        open: true,
+        title: `已重置口令：${profile.name}`,
+        password: payload.gamePassword || ""
+      });
+      setSuccess("游戏口令已重置。请保存一次性展示的游戏口令。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "重置游戏口令失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteGameProfile = async (profile) => {
+    const ok = window.confirm(`确认删除游戏账号吗？此操作不可恢复：${profile.name}`);
+    if (!ok) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await deleteProfile(profile.id);
+      setSuccess(`已删除游戏账号：${profile.name}`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || "删除游戏账号失败");
     } finally {
       setBusy(false);
     }
@@ -349,9 +492,17 @@ export default function ProfileTexturesPage() {
           <Divider />
           <CardContent sx={{ p: 3 }}>
             {tab === 0 ? (
-              <Grid container spacing={2}>
+              <Stack spacing={2}>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
+                  <Typography variant="h6">游戏账号管理</Typography>
+                  <Button variant="contained" onClick={() => setCreateProfileOpen(true)}>
+                    创建游戏账号
+                  </Button>
+                </Stack>
+                <Grid container spacing={2}>
                 {profiles.map((profile) => {
                   const draft = draftMap[profile.id] || { skinUrl: "", capeUrl: "" };
+                  const isEnabled = profile.isEnabled !== false;
                   return (
                     <Grid size={{ xs: 12, lg: 6 }} key={profile.id}>
                       <Card elevation={0} sx={{ border: "1px solid rgba(3,218,198,0.26)" }}>
@@ -362,7 +513,59 @@ export default function ProfileTexturesPage() {
                               <Typography variant="caption" color="text.secondary">
                                 UUID: {profile.id}
                               </Typography>
+                              <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }}>
+                                {profile.isDefault ? <Chip size="small" color="primary" label="默认" /> : null}
+                                {isEnabled ? null : <Chip size="small" color="warning" label="已禁用" />}
+                                {profile.role ? <Chip size="small" variant="outlined" label={profile.role} /> : null}
+                                {profile.lastUsedAt ? (
+                                  <Chip
+                                    size="small"
+                                    variant="outlined"
+                                    label={`最近使用：${new Date(profile.lastUsedAt).toLocaleString()}`}
+                                  />
+                                ) : null}
+                              </Stack>
                             </Box>
+
+                            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                disabled={Boolean(profile.isDefault)}
+                                onClick={() => handleSetDefault(profile)}
+                              >
+                                设为默认
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() =>
+                                  setRenameProfileState({
+                                    open: true,
+                                    profile,
+                                    name: profile.name
+                                  })
+                                }
+                              >
+                                改名
+                              </Button>
+                              <Button size="small" variant="outlined" onClick={() => handleResetGamePassword(profile)}>
+                                重置口令
+                              </Button>
+                              <FormControlLabel
+                                control={
+                                  <Switch
+                                    checked={isEnabled}
+                                    onChange={(event) => handleToggleProfileEnabled(profile, event.target.checked)}
+                                  />
+                                }
+                                label={isEnabled ? "启用" : "禁用"}
+                              />
+                              <IconButton color="error" onClick={() => handleDeleteGameProfile(profile)}>
+                                <DeleteIcon />
+                              </IconButton>
+                            </Stack>
+
                             <TextField
                               select
                               label="绑定皮肤"
@@ -371,6 +574,7 @@ export default function ProfileTexturesPage() {
                                 setBindMap((prev) => ({ ...prev, [profile.id]: event.target.value }))
                               }
                               helperText="仅可绑定公开皮肤或你自己上传的私有皮肤。"
+                              disabled={!isEnabled}
                             >
                               <MenuItem value="">请选择皮肤</MenuItem>
                               {allSkins.map((skin) => (
@@ -380,10 +584,15 @@ export default function ProfileTexturesPage() {
                               ))}
                             </TextField>
                             <Stack direction="row" spacing={1}>
-                              <Button variant="contained" onClick={() => handleBindSkin(profile.id)}>
+                              <Button variant="contained" onClick={() => handleBindSkin(profile.id)} disabled={!isEnabled}>
                                 绑定皮肤
                               </Button>
-                              <Button variant="outlined" color="secondary" onClick={() => handleUnbindSkin(profile.id)}>
+                              <Button
+                                variant="outlined"
+                                color="secondary"
+                                onClick={() => handleUnbindSkin(profile.id)}
+                                disabled={!isEnabled}
+                              >
                                 解绑皮肤
                               </Button>
                             </Stack>
@@ -398,6 +607,7 @@ export default function ProfileTexturesPage() {
                                   [profile.id]: { ...prev[profile.id], skinUrl: event.target.value }
                                 }))
                               }
+                              disabled={!isEnabled}
                             />
                             <TextField
                               label="Cape URL"
@@ -409,8 +619,14 @@ export default function ProfileTexturesPage() {
                                   [profile.id]: { ...prev[profile.id], capeUrl: event.target.value }
                                 }))
                               }
+                              disabled={!isEnabled}
                             />
-                            <Button variant="outlined" startIcon={<SaveIcon />} onClick={() => handleSaveTextures(profile.id)}>
+                            <Button
+                              variant="outlined"
+                              startIcon={<SaveIcon />}
+                              onClick={() => handleSaveTextures(profile.id)}
+                              disabled={!isEnabled}
+                            >
                               保存 URL
                             </Button>
                           </Stack>
@@ -419,7 +635,8 @@ export default function ProfileTexturesPage() {
                     </Grid>
                   );
                 })}
-              </Grid>
+                </Grid>
+              </Stack>
             ) : null}
 
             {tab === 1 ? (
@@ -612,6 +829,59 @@ export default function ProfileTexturesPage() {
         <DialogTitle>{previewSkin?.name || "3D 预览"}</DialogTitle>
         <DialogContent>
           <SkinPreview3D imageUrl={previewSkin?.imageUrl || ""} width={520} height={420} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={createProfileOpen} onClose={() => setCreateProfileOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>创建游戏账号</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              label="游戏名称"
+              value={createProfileName}
+              onChange={(event) => setCreateProfileName(event.target.value)}
+              helperText="3-16 位，字母/数字/下划线。创建后会生成一次性展示的游戏口令。"
+              fullWidth
+            />
+            <Button variant="contained" onClick={handleCreateGameProfile} disabled={busy}>
+              创建并生成口令
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={renameProfileState.open}
+        onClose={() => setRenameProfileState({ open: false, profile: null, name: "" })}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>修改游戏名称</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              label="新名称"
+              value={renameProfileState.name}
+              onChange={(event) => setRenameProfileState((prev) => ({ ...prev, name: event.target.value }))}
+              fullWidth
+            />
+            <Button variant="contained" onClick={handleRenameGameProfile} disabled={busy}>
+              保存
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={passwordDialog.open} onClose={() => setPasswordDialog({ open: false, title: "", password: "" })} maxWidth="sm" fullWidth>
+        <DialogTitle>{passwordDialog.title || "游戏口令"}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Alert severity="warning">该口令只会展示一次，请立即保存。</Alert>
+            <TextField label="游戏口令" value={passwordDialog.password || ""} fullWidth InputProps={{ readOnly: true }} />
+            <Button variant="contained" onClick={() => setPasswordDialog({ open: false, title: "", password: "" })}>
+              我已保存
+            </Button>
+          </Stack>
         </DialogContent>
       </Dialog>
     </Container>

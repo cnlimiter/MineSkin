@@ -54,6 +54,109 @@ export async function fetchProfiles() {
   return response.json();
 }
 
+export async function createProfile(name) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch("/api/profiles/me", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrfToken
+    },
+    body: JSON.stringify({ name })
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.name?.[0] || body.error || body.non_field_errors?.[0] || "创建游戏账号失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function renameProfile(profileId, name) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch(`/api/profiles/${profileId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrfToken
+    },
+    body: JSON.stringify({ name })
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.name?.[0] || body.error || body.non_field_errors?.[0] || "修改游戏名称失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function setDefaultProfile(profileId) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch(`/api/profiles/${profileId}/default`, {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": csrfToken
+    }
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.error || "设置默认账号失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function setProfileEnabled(profileId, isEnabled) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch(`/api/profiles/${profileId}/enabled`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrfToken
+    },
+    body: JSON.stringify({ isEnabled })
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.error || "更新账号状态失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function resetProfilePassword(profileId) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch(`/api/profiles/${profileId}/reset-password`, {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": csrfToken
+    }
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.error || "重置游戏口令失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function deleteProfile(profileId) {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch(`/api/profiles/${profileId}/delete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrfToken
+    },
+    body: JSON.stringify({ confirm: true })
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.error || "删除游戏账号失败";
+    throw new Error(detail);
+  }
+}
+
 export async function fetchProgress() {
   const response = await apiFetch("/api/profiles/me/progress");
   if (!response.ok) {
