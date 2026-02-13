@@ -31,7 +31,7 @@ export default function AuthCallbackPage() {
         return;
       }
       if (session.authenticated) {
-        navigate("/profiles", { replace: true });
+        navigate("/profiles/dashboard", { replace: true });
       } else {
         setMessage("尚未建立登录会话，请返回登录页重试。");
       }

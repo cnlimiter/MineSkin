@@ -26,7 +26,7 @@ export default function LoginPage() {
       try {
         const session = await fetchSession();
         if (mounted && session.authenticated) {
-          navigate("/profiles", { replace: true });
+          navigate("/profiles/dashboard", { replace: true });
           return;
         }
       } catch {

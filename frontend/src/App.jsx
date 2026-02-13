@@ -9,7 +9,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
-      <Route path="/profiles" element={<ConsolePage />} />
+      <Route path="/profiles/*" element={<ConsolePage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

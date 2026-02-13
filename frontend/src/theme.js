@@ -4,37 +4,39 @@ export const appTheme = createTheme({
   palette: {
     mode: "light",
     primary: {
-      // AdminLTE-ish purple, closer to Blessing Skin v3 的视觉记忆
-      main: "#605ca8",
+      main: "#0f766e",
       contrastText: "#ffffff"
     },
     secondary: {
-      // 作为强调色，用于“成功/操作”按钮与高亮
-      main: "#00a7d0",
+      main: "#f97316",
       contrastText: "#ffffff"
     },
     background: {
-      // AdminLTE 默认背景
-      default: "#ecf0f5",
-      paper: "#ffffff"
+      default: "#f5f3ef",
+      paper: "#fffdf9"
     },
     text: {
-      primary: "#111827",
-      secondary: "#4b5563"
+      primary: "#1e293b",
+      secondary: "#475569"
     }
   },
   shape: {
-    borderRadius: 10
+    borderRadius: 14
   },
   typography: {
-    fontFamily: "\"Roboto\", \"Noto Sans SC\", sans-serif",
+    fontFamily: "\"Noto Sans SC\", \"Source Sans 3\", sans-serif",
+    h1: { fontFamily: "\"Alegreya Sans SC\", \"Noto Sans SC\", sans-serif", fontWeight: 700 },
+    h2: { fontFamily: "\"Alegreya Sans SC\", \"Noto Sans SC\", sans-serif", fontWeight: 700 },
     h3: {
+      fontFamily: "\"Alegreya Sans SC\", \"Noto Sans SC\", sans-serif",
       fontWeight: 700
     },
     h4: {
+      fontFamily: "\"Alegreya Sans SC\", \"Noto Sans SC\", sans-serif",
       fontWeight: 700
     },
     h5: {
+      fontFamily: "\"Alegreya Sans SC\", \"Noto Sans SC\", sans-serif",
       fontWeight: 700
     },
     button: {
@@ -46,13 +48,21 @@ export const appTheme = createTheme({
     MuiCard: {
       styleOverrides: {
         root: {
-          border: "1px solid rgba(17,24,39,0.08)"
+          border: "1px solid rgba(15, 23, 42, 0.1)",
+          boxShadow: "0 10px 24px rgba(2, 8, 23, 0.04)"
         }
       }
     },
     MuiButton: {
       defaultProps: {
         disableElevation: true
+      }
+    },
+    MuiChip: {
+      styleOverrides: {
+        root: {
+          borderRadius: 999
+        }
       }
     }
   }
