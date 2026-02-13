@@ -20,9 +20,10 @@ export default function AuthCallbackPage() {
 
   useEffect(() => {
     if (errorText) {
-      setMessage("OIDC 登录失败，请返回重新登录。");
+      setMessage("OIDC 登录失败，请返回登录页后重试。");
       return;
     }
+
     let mounted = true;
     (async () => {
       const session = await fetchSession();
@@ -35,6 +36,7 @@ export default function AuthCallbackPage() {
         setMessage("尚未建立登录会话，请返回登录页重试。");
       }
     })();
+
     return () => {
       mounted = false;
     };

@@ -39,6 +39,7 @@ export default function LoginPage() {
         }
       }
     })();
+
     return () => {
       mounted = false;
     };
@@ -73,16 +74,13 @@ export default function LoginPage() {
               登录并管理角色纹理
             </Typography>
             <Typography variant="body1" color="text.secondary" sx={{ mt: 1 }}>
-              使用 OIDC 登录后，可直接修改你账号下 Minecraft 角色的皮肤与披风 URL。
+              使用 OIDC 登录后，可直接管理你账号下 Minecraft 角色的皮肤与披风 URL。
             </Typography>
           </Box>
+
           {error ? <Alert severity="error">{error}</Alert> : null}
-          <Button
-            variant="contained"
-            size="large"
-            startIcon={<LoginIcon />}
-            onClick={startOidcLogin}
-          >
+
+          <Button variant="contained" size="large" startIcon={<LoginIcon />} onClick={startOidcLogin}>
             使用 OIDC 登录
           </Button>
         </Stack>

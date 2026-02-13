@@ -166,7 +166,7 @@ export default function ConsolePage() {
       setDraftMap(built.draftMap);
       setBindMap(built.bindMap);
     } catch (err) {
-      setError(err.message || "鍔犺浇鏁版嵁澶辫触");
+      setError(err.message || "加载数据失败");
     } finally {
       setLoading(false);
     }
@@ -230,7 +230,7 @@ export default function ConsolePage() {
       setSuccess("角色纹理 URL 已更新，重启客户端后可见。");
       await loadData();
     } catch (err) {
-      setError(err.message || "淇濆瓨澶辫触");
+      setError(err.message || "保存失败");
     } finally {
       setBusy(false);
     }
@@ -251,13 +251,13 @@ export default function ConsolePage() {
       setCreateProfileName("");
       setPasswordDialog({
         open: true,
-        title: `宸插垱寤烘父鎴忚处鍙凤細${payload.profile?.name || name}`,
+        title: `已创建游戏账号：${payload.profile?.name || name}`,
         password: payload.gamePassword || ""
       });
       setSuccess("游戏账号已创建。请保存仅展示一次的游戏口令。");
       await loadData();
     } catch (err) {
-      setError(err.message || "鍒涘缓娓告垙璐﹀彿澶辫触");
+      setError(err.message || "创建游戏账号失败");
     } finally {
       setBusy(false);
     }
@@ -282,7 +282,7 @@ export default function ConsolePage() {
       setSuccess("游戏名称已更新。");
       await loadData();
     } catch (err) {
-      setError(err.message || "淇敼娓告垙鍚嶇О澶辫触");
+      setError(err.message || "修改游戏名称失败");
     } finally {
       setBusy(false);
     }
@@ -294,10 +294,10 @@ export default function ConsolePage() {
     setSuccess("");
     try {
       await setDefaultProfile(profile.id);
-      setSuccess(`宸茶缃粯璁よ处鍙凤細${profile.name}`);
+      setSuccess(`已设置默认账号：${profile.name}`);
       await loadData();
     } catch (err) {
-      setError(err.message || "璁剧疆榛樿璐﹀彿澶辫触");
+      setError(err.message || "设置默认账号失败");
     } finally {
       setBusy(false);
     }
@@ -309,7 +309,7 @@ export default function ConsolePage() {
     setSuccess("");
     try {
       await setProfileEnabled(profile.id, Boolean(nextEnabled));
-      setSuccess(`璐﹀彿鐘舵€佸凡鏇存柊锛?{profile.name}`);
+      setSuccess(`账号状态已更新：${profile.name}`);
       await loadData();
     } catch (err) {
       setError(err.message || "更新账号状态失败");
@@ -319,7 +319,7 @@ export default function ConsolePage() {
   };
 
   const handleResetGamePassword = async (profile) => {
-    const ok = window.confirm(`纭閲嶇疆娓告垙鍙ｄ护鍚楋紵閲嶇疆鍚庢棫鍙ｄ护灏嗗け鏁堬細${profile.name}`);
+    const ok = window.confirm(`确认重置游戏口令吗？重置后旧口令将失效：${profile.name}`);
     if (!ok) {
       return;
     }
@@ -330,20 +330,20 @@ export default function ConsolePage() {
       const payload = await resetProfilePassword(profile.id);
       setPasswordDialog({
         open: true,
-        title: `宸查噸缃彛浠わ細${profile.name}`,
+        title: `已重置口令：${profile.name}`,
         password: payload.gamePassword || ""
       });
       setSuccess("游戏口令已重置。请保存仅展示一次的游戏口令。");
       await loadData();
     } catch (err) {
-      setError(err.message || "閲嶇疆娓告垙鍙ｄ护澶辫触");
+      setError(err.message || "重置游戏口令失败");
     } finally {
       setBusy(false);
     }
   };
 
   const handleDeleteGameProfile = async (profile) => {
-    const ok = window.confirm(`纭鍒犻櫎娓告垙璐﹀彿鍚楋紵姝ゆ搷浣滀笉鍙仮澶嶏細${profile.name}`);
+    const ok = window.confirm(`确认删除游戏账号吗？此操作不可恢复：${profile.name}`);
     if (!ok) {
       return;
     }
@@ -352,10 +352,10 @@ export default function ConsolePage() {
     setSuccess("");
     try {
       await deleteProfile(profile.id);
-      setSuccess(`宸插垹闄ゆ父鎴忚处鍙凤細${profile.name}`);
+      setSuccess(`已删除游戏账号：${profile.name}`);
       await loadData();
     } catch (err) {
-      setError(err.message || "鍒犻櫎娓告垙璐﹀彿澶辫触");
+      setError(err.message || "删除游戏账号失败");
     } finally {
       setBusy(false);
     }
@@ -378,7 +378,7 @@ export default function ConsolePage() {
       setSuccess("皮肤已绑定到角色，重启客户端后可见。");
       await loadData();
     } catch (err) {
-      setError(err.message || "缁戝畾澶辫触");
+      setError(err.message || "绑定失败");
     } finally {
       setBusy(false);
     }
@@ -396,7 +396,7 @@ export default function ConsolePage() {
       setSuccess("皮肤已解绑。");
       await loadData();
     } catch (err) {
-      setError(err.message || "瑙ｇ粦澶辫触");
+      setError(err.message || "解绑失败");
     } finally {
       setBusy(false);
     }
@@ -450,7 +450,7 @@ export default function ConsolePage() {
       });
       await loadData();
     } catch (err) {
-      setError(err.message || "涓婁紶澶辫触");
+      setError(err.message || "上传失败");
     } finally {
       setBusy(false);
     }
@@ -465,7 +465,7 @@ export default function ConsolePage() {
       setSuccess(`皮肤 ${skin.name} 可见性已更新。`);
       await loadData();
     } catch (err) {
-      setError(err.message || "鏇存柊澶辫触");
+      setError(err.message || "更新失败");
     } finally {
       setBusy(false);
     }
@@ -484,7 +484,7 @@ export default function ConsolePage() {
       setSuccess(`皮肤 ${skin.name} 已删除。`);
       await loadData();
     } catch (err) {
-      setError(err.message || "鍒犻櫎澶辫触");
+      setError(err.message || "删除失败");
     } finally {
       setBusy(false);
     }
@@ -560,7 +560,8 @@ export default function ConsolePage() {
 
       <Box sx={{ px: 2, py: 2, mt: "auto" }}>
         <Button fullWidth variant="contained" color="primary" startIcon={<LogoutIcon />} onClick={handleLogout}>
-          閫€鍑虹櫥褰?        </Button>
+          退出登录
+        </Button>
       </Box>
     </Box>
   );
@@ -570,7 +571,7 @@ export default function ConsolePage() {
       <Container maxWidth="md" sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
         <Stack alignItems="center" spacing={2}>
           <CircularProgress />
-          <Typography>姝ｅ湪鍔犺浇璐﹀彿鏁版嵁...</Typography>
+          <Typography>正在加载账号数据...</Typography>
         </Stack>
       </Container>
     );
@@ -635,7 +636,7 @@ export default function ConsolePage() {
               <Grid container spacing={2}>
                 <Grid size={{ xs: 12, md: 3 }}>
                   <Card>
-                    <CardHeader title="瑙掕壊" />
+                    <CardHeader title="角色" />
                     <CardContent>
                       <Typography variant="h4">{profiles.length}</Typography>
                       <Typography color="text.secondary">已创建游戏账号数量</Typography>
@@ -644,25 +645,25 @@ export default function ConsolePage() {
                 </Grid>
                 <Grid size={{ xs: 12, md: 3 }}>
                   <Card>
-                    <CardHeader title="鐨偆" />
+                    <CardHeader title="皮肤" />
                     <CardContent>
                       <Typography variant="h4">{mySkins.length}</Typography>
-                      <Typography color="text.secondary">鎴戜笂浼犵殑鐨偆</Typography>
+                      <Typography color="text.secondary">我上传的皮肤</Typography>
                     </CardContent>
                   </Card>
                 </Grid>
                 <Grid size={{ xs: 12, md: 3 }}>
                   <Card>
-                    <CardHeader title="绉垎" />
+                    <CardHeader title="积分" />
                     <CardContent>
                       <Typography variant="h4">{progress?.points ?? 0}</Typography>
-                      <Typography color="text.secondary">褰撳墠绉垎</Typography>
+                      <Typography color="text.secondary">当前积分</Typography>
                     </CardContent>
                   </Card>
                 </Grid>
                 <Grid size={{ xs: 12, md: 3 }}>
                   <Card>
-                    <CardHeader title="绛夌骇" />
+                    <CardHeader title="等级" />
                     <CardContent>
                       <Typography variant="h4">Lv.{progress?.level ?? 1}</Typography>
                       <Typography color="text.secondary">{progress?.levelName || ""}</Typography>
@@ -720,7 +721,7 @@ export default function ConsolePage() {
                                   <Typography sx={{ fontWeight: 800 }}>{profile.name}</Typography>
                                   {profile.isDefault ? <Chip size="small" color="primary" label="默认" /> : null}
                                   {!isEnabled ? <Chip size="small" color="warning" label="禁用" /> : null}
-                                  <Chip size="small" variant="outlined" label={profile.role || "player"} />
+                                  <Chip size="small" variant="outlined" label={profile.role || "玩家"} />
                                 </Stack>
                                 <Typography variant="caption" color="text.secondary" display="block">
                                   UUID: {profile.id}
@@ -870,11 +871,11 @@ export default function ConsolePage() {
                 <Grid container spacing={2}>
                   <Grid size={{ xs: 12, lg: 5 }}>
                     <Card>
-                      <CardHeader title="涓婁紶鐨偆" />
+                      <CardHeader title="上传皮肤" />
                       <CardContent>
                         <Stack spacing={2}>
                           <TextField
-                            label="鐨偆鍚嶇О"
+                            label="皮肤名称"
                             value={uploadState.name}
                             onChange={(event) =>
                               setUploadState((prev) => ({ ...prev, name: event.target.value }))
@@ -882,7 +883,7 @@ export default function ConsolePage() {
                             fullWidth
                           />
                           <TextField
-                            label="鎻忚堪"
+                            label="描述"
                             value={uploadState.description}
                             onChange={(event) =>
                               setUploadState((prev) => ({ ...prev, description: event.target.value }))
@@ -903,16 +904,18 @@ export default function ConsolePage() {
                                 }
                               />
                             }
-                            label="鍏紑鍒扮毊鑲ゅ簱"
+                            label="公开到皮肤库"
                           />
                           <Button component="label" variant="outlined" startIcon={<CloudUploadIcon />}>
-                            閫夋嫨 PNG 鏂囦欢
+                            选择 PNG 文件
                             <input hidden type="file" accept="image/png" onChange={handleUploadFile} />
                           </Button>
                           <Typography variant="caption" color="text.secondary">
-                            浠呮敮鎸?PNG锛屽ぇ灏?鈮?2MB锛屽昂瀵?64x64 鎴?128x128銆?                          </Typography>
+                            仅支持 PNG，最大 2MB，尺寸 64x64 或 128x128。
+                          </Typography>
                           <Button variant="contained" onClick={handleUploadSkin}>
-                            涓婁紶骞跺叆搴?                          </Button>
+                            上传并入库
+                          </Button>
                         </Stack>
                       </CardContent>
                     </Card>
@@ -933,7 +936,7 @@ export default function ConsolePage() {
                 </Grid>
 
                 <Card>
-                  <CardHeader title="鎴戠殑鐨偆" />
+                  <CardHeader title="我的皮肤" />
                   <CardContent>
                     <Grid container spacing={2}>
                       {mySkins.map((skin) => (
@@ -955,23 +958,23 @@ export default function ConsolePage() {
                                   {skin.name}
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary">
-                                  ?????{skin.usageCount} | ???{skin.width}x{skin.height}
+                                  使用次数：{skin.usageCount} | 尺寸：{skin.width}x{skin.height}
                                 </Typography>
                                 <Stack direction="row" spacing={1} alignItems="center">
                                   <Chip
-                                    label={skin.isPublic ? "鍏紑" : "绉佹湁"}
+                                    label={skin.isPublic ? "公开" : "私有"}
                                     color={skin.isPublic ? "primary" : "default"}
                                     size="small"
                                   />
                                   <Button size="small" onClick={() => setPreviewSkin(skin)} startIcon={<PreviewIcon />}>
-                                    3D棰勮
+                                    3D预览
                                   </Button>
                                 </Stack>
                                 <Stack direction="row" spacing={1}>
                                   <Button size="small" variant="outlined" onClick={() => handleTogglePublic(skin)}>
-                                    鍒囨崲鍏紑
+                                    切换公开
                                   </Button>
-                                  <Tooltip title="鍒犻櫎">
+                                  <Tooltip title="删除">
                                     <IconButton color="error" onClick={() => handleDeleteSkin(skin)}>
                                       <DeleteIcon />
                                     </IconButton>
@@ -997,7 +1000,7 @@ export default function ConsolePage() {
                     action={
                       <TextField
                         size="small"
-                        placeholder="鎼滅储鐨偆鍚嶇О"
+                        placeholder="搜索皮肤名称"
                         value={librarySearch}
                         onChange={(event) => setLibrarySearch(event.target.value)}
                         sx={{ minWidth: 220 }}
@@ -1025,10 +1028,10 @@ export default function ConsolePage() {
                                   {skin.name}
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary">
-                                  ????{skin.ownerName} | ?????{skin.usageCount}
+                                  作者：{skin.ownerName} | 使用次数：{skin.usageCount}
                                 </Typography>
                                 <Button size="small" onClick={() => setPreviewSkin(skin)} startIcon={<PreviewIcon />}>
-                                  3D棰勮
+                                  3D预览
                                 </Button>
                               </Stack>
                             </CardContent>
@@ -1047,13 +1050,13 @@ export default function ConsolePage() {
               <Grid container spacing={2}>
                 <Grid size={{ xs: 12, lg: 5 }}>
                   <Card>
-                    <CardHeader title="褰撳墠绛夌骇" />
+                    <CardHeader title="当前等级" />
                     <CardContent>
                       <Stack spacing={1}>
                         <Typography variant="h5">
                           {progress?.levelName} Lv.{progress?.level}
                         </Typography>
-                        <Typography variant="h3">{progress?.points ?? 0} 绉垎</Typography>
+                        <Typography variant="h3">{progress?.points ?? 0} 积分</Typography>
                         <Typography color="text.secondary">
                           {progress?.nextLevelPoints
                             ? `距离下一等级还需 ${Math.max(progress.nextLevelPoints - progress.points, 0)} 积分`
@@ -1070,7 +1073,7 @@ export default function ConsolePage() {
                 </Grid>
                 <Grid size={{ xs: 12, lg: 7 }}>
                   <Card>
-                    <CardHeader title="绉垎鏄庣粏锛堟渶杩?00鏉★級" />
+                    <CardHeader title="积分明细（最近 100 条）" />
                     <CardContent>
                       <List dense>
                         {(progress?.history || []).map((item, idx) => (
@@ -1097,7 +1100,7 @@ export default function ConsolePage() {
       </Box>
 
       <Dialog open={Boolean(previewSkin)} onClose={() => setPreviewSkin(null)} maxWidth="md">
-        <DialogTitle>{previewSkin?.name || "棰勮"}</DialogTitle>
+        <DialogTitle>{previewSkin?.name || "预览"}</DialogTitle>
         <DialogContent>
           <SkinPreview3D
             imageUrl={previewSkin?.imageUrl || ""}
@@ -1108,11 +1111,11 @@ export default function ConsolePage() {
       </Dialog>
 
       <Dialog open={createProfileOpen} onClose={() => setCreateProfileOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>鍒涘缓娓告垙璐﹀彿</DialogTitle>
+        <DialogTitle>创建游戏账号</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField
-              label="娓告垙鍚嶇О"
+              label="游戏名称"
               value={createProfileName}
               onChange={(event) => setCreateProfileName(event.target.value)}
               helperText="3-16 位，字母/数字/下划线。创建后会生成仅展示一次的游戏口令。"
@@ -1131,7 +1134,7 @@ export default function ConsolePage() {
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>淇敼娓告垙鍚嶇О</DialogTitle>
+        <DialogTitle>修改游戏名称</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField
@@ -1141,7 +1144,7 @@ export default function ConsolePage() {
               fullWidth
             />
             <Button variant="contained" onClick={handleRenameGameProfile} disabled={busy}>
-              淇濆瓨
+              保存
             </Button>
           </Stack>
         </DialogContent>
