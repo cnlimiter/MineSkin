@@ -14,7 +14,6 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
-  Divider,
   Drawer,
   FormControlLabel,
   IconButton,
@@ -48,10 +47,18 @@ import PreviewRoundedIcon from "@mui/icons-material/PreviewRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import DeleteRoundedIcon from "@mui/icons-material/DeleteRounded";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
+import AddRoundedIcon from "@mui/icons-material/AddRounded";
+import PasswordRoundedIcon from "@mui/icons-material/PasswordRounded";
+import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
+import LinkOffRoundedIcon from "@mui/icons-material/LinkOffRounded";
 
 import SkinPreview3D from "../components/SkinPreview3D";
 import {
+  bindSkin,
   cloneLibrarySkinToWardrobe,
+  createProfile,
+  deleteProfile,
   deleteSkin,
   fetchMySkins,
   fetchProfiles,
@@ -59,6 +66,12 @@ import {
   fetchSession,
   fetchSkinLibrary,
   logoutOidc,
+  renameProfile,
+  resetProfilePassword,
+  setDefaultProfile,
+  setProfileEnabled,
+  startOidcLogin,
+  unbindSkin,
   updateSkin,
   uploadSkin
 } from "../api";
@@ -166,6 +179,12 @@ export default function ConsolePage() {
   const [previewSkin, setPreviewSkin] = useState(null);
   const [renameDialog, setRenameDialog] = useState({ open: false, skin: null, name: "" });
   const [libraryAddDialog, setLibraryAddDialog] = useState({ open: false, skin: null, name: "" });
+  const [createProfileDialog, setCreateProfileDialog] = useState({ open: false, name: "" });
+  const [renameProfileDialog, setRenameProfileDialog] = useState({ open: false, profile: null, name: "" });
+  const [passwordDialog, setPasswordDialog] = useState({ open: false, title: "", password: "" });
+  const [bindDialog, setBindDialog] = useState({ open: false, profile: null, skinId: "" });
+  const [selectedProfileId, setSelectedProfileId] = useState("");
+  const [roleSearch, setRoleSearch] = useState("");
 
   const [uploadStep, setUploadStep] = useState(0);
   const [uploadState, setUploadState] = useState({
@@ -175,6 +194,8 @@ export default function ConsolePage() {
     description: "",
     isPublic: false
   });
+  const [avatarUrl, setAvatarUrl] = useState(() => window.localStorage.getItem("console-avatar") || "");
+  const [nickname, setNickname] = useState(() => window.localStorage.getItem("console-nickname") || "");
 
   const activeSection = useMemo(() => parseSection(location.pathname), [location.pathname]);
   const selectedNav = activeSection === "upload-material" ? "wardrobe" : activeSection;
@@ -264,6 +285,33 @@ export default function ConsolePage() {
     return false;
   }, [uploadState.file, uploadState.name, uploadStep]);
 
+  const filteredProfiles = useMemo(() => {
+    const keyword = roleSearch.trim().toLowerCase();
+    if (!keyword) {
+      return profiles;
+    }
+    return profiles.filter((item) => String(item.name || "").toLowerCase().includes(keyword));
+  }, [profiles, roleSearch]);
+
+  const selectedProfile = useMemo(
+    () => profiles.find((item) => item.id === selectedProfileId) || profiles[0] || null,
+    [profiles, selectedProfileId]
+  );
+
+  const selectedProfileSkinUrl = useMemo(() => {
+    if (!selectedProfile) {
+      return "";
+    }
+    if (selectedProfile.boundSkinId) {
+      const bound = mySkins.find((item) => item.id === selectedProfile.boundSkinId) ||
+        librarySkins.find((item) => item.id === selectedProfile.boundSkinId);
+      if (bound?.imageUrl) {
+        return bound.imageUrl;
+      }
+    }
+    return selectedProfile.skinUrl || "";
+  }, [librarySkins, mySkins, selectedProfile]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -310,6 +358,25 @@ export default function ConsolePage() {
       }
     };
   }, [uploadState.localPreviewUrl]);
+
+  useEffect(() => {
+    if (!profiles.length) {
+      setSelectedProfileId("");
+      return;
+    }
+    const exists = profiles.some((item) => item.id === selectedProfileId);
+    if (!exists) {
+      setSelectedProfileId(profiles[0].id);
+    }
+  }, [profiles, selectedProfileId]);
+
+  useEffect(() => {
+    window.localStorage.setItem("console-avatar", avatarUrl || "");
+  }, [avatarUrl]);
+
+  useEffect(() => {
+    window.localStorage.setItem("console-nickname", nickname || "");
+  }, [nickname]);
 
   const resetFeedback = () => {
     setError("");
@@ -487,6 +554,156 @@ export default function ConsolePage() {
     }
   };
 
+  const handleCreateProfile = async () => {
+    const name = createProfileDialog.name.trim();
+    if (!name) {
+      setError("请填写角色名称。");
+      return;
+    }
+    setBusy(true);
+    resetFeedback();
+    try {
+      const payload = await createProfile(name);
+      setCreateProfileDialog({ open: false, name: "" });
+      setPasswordDialog({
+        open: true,
+        title: `已创建角色：${payload.profile?.name || name}`,
+        password: payload.gamePassword || ""
+      });
+      setSuccess("角色创建成功。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "创建角色失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameProfile = async () => {
+    const profile = renameProfileDialog.profile;
+    const name = renameProfileDialog.name.trim();
+    if (!profile || !name) {
+      setError("请填写角色新名称。");
+      return;
+    }
+    setBusy(true);
+    resetFeedback();
+    try {
+      await renameProfile(profile.id, name);
+      setRenameProfileDialog({ open: false, profile: null, name: "" });
+      setSuccess("角色名称已更新。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "改名失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetDefaultProfile = async (profile) => {
+    setBusy(true);
+    resetFeedback();
+    try {
+      await setDefaultProfile(profile.id);
+      setSuccess(`已设为默认角色：${profile.name}`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || "设置默认失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetProfilePassword = async (profile) => {
+    setBusy(true);
+    resetFeedback();
+    try {
+      const payload = await resetProfilePassword(profile.id);
+      setPasswordDialog({
+        open: true,
+        title: `已重置口令：${profile.name}`,
+        password: payload.gamePassword || ""
+      });
+      setSuccess("口令已重置。");
+    } catch (err) {
+      setError(err.message || "重置口令失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteProfile = async (profile) => {
+    const ok = window.confirm(`确认删除角色「${profile.name}」吗？`);
+    if (!ok) {
+      return;
+    }
+    setBusy(true);
+    resetFeedback();
+    try {
+      await deleteProfile(profile.id);
+      setSuccess("角色已删除。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "删除角色失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleProfileEnabled = async (profile, nextEnabled) => {
+    setBusy(true);
+    resetFeedback();
+    try {
+      await setProfileEnabled(profile.id, Boolean(nextEnabled));
+      setSuccess(`角色状态已切换为${nextEnabled ? "启用" : "禁用"}。`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || "更新角色状态失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBindProfileSkin = async () => {
+    const profile = bindDialog.profile;
+    if (!profile) {
+      return;
+    }
+    setBusy(true);
+    resetFeedback();
+    try {
+      if (bindDialog.skinId) {
+        await bindSkin(profile.id, bindDialog.skinId);
+      } else {
+        await unbindSkin(profile.id);
+      }
+      setBindDialog({ open: false, profile: null, skinId: "" });
+      setSuccess("角色材质已更新。");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "设置材质失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeAvatar = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setError("头像文件必须是图片。");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAvatarUrl(String(reader.result || ""));
+      setSuccess("头像已更新。");
+    };
+    reader.readAsDataURL(file);
+  };
+
   const renderMainContent = () => {
     if (activeSection === "dashboard") {
       return (
@@ -637,16 +854,101 @@ export default function ConsolePage() {
         <Stack spacing={2}>
           <SectionHeader
             title="角色管理"
-            subtitle="左侧角色列表，右侧材质 3D 预览，支持设置默认与材质绑定。"
+            subtitle="左侧角色列表，右侧材质 3D 预览。支持新增、删除、默认、改名、重置口令、设置材质。"
+            action={
+              <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setCreateProfileDialog({ open: true, name: "" })}>
+                新增角色
+              </Button>
+            }
           />
-          <Card>
-            <CardContent>
-              <Typography variant="h6">角色管理（骨架阶段）</Typography>
-              <Typography color="text.secondary" sx={{ mt: 1 }}>
-                当前角色数：{profiles.length}
-              </Typography>
-            </CardContent>
-          </Card>
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, lg: 4 }}>
+              <Card>
+                <CardContent>
+                  <Stack spacing={1.2}>
+                    <TextField
+                      size="small"
+                      label="搜索角色"
+                      value={roleSearch}
+                      onChange={(event) => setRoleSearch(event.target.value)}
+                    />
+                    <List sx={{ maxHeight: 520, overflowY: "auto" }}>
+                      {filteredProfiles.map((profile) => (
+                        <ListItem key={profile.id} disablePadding sx={{ mb: 0.8 }}>
+                          <ListItemButton
+                            selected={selectedProfile?.id === profile.id}
+                            onClick={() => setSelectedProfileId(profile.id)}
+                            sx={{ borderRadius: 1.2, border: "1px solid rgba(15,23,42,0.08)" }}
+                          >
+                            <ListItemText
+                              primary={profile.name}
+                              secondary={profile.isDefault ? "默认角色" : formatDateTime(profile.updatedAt)}
+                            />
+                          </ListItemButton>
+                        </ListItem>
+                      ))}
+                    </List>
+                  </Stack>
+                </CardContent>
+              </Card>
+            </Grid>
+            <Grid size={{ xs: 12, lg: 8 }}>
+              {selectedProfile ? (
+                <Card>
+                  <CardContent>
+                    <Stack spacing={1.2}>
+                      <Typography variant="h6">{selectedProfile.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        UUID：{selectedProfile.id}
+                      </Typography>
+                      <SkinPreview3D imageUrl={selectedProfileSkinUrl} width="100%" height={320} title="" />
+                      <Stack direction="row" spacing={1} flexWrap="wrap">
+                        <Button size="small" variant="outlined" startIcon={<StarRoundedIcon />} disabled={selectedProfile.isDefault} onClick={() => handleSetDefaultProfile(selectedProfile)}>
+                          设为默认
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<EditRoundedIcon />}
+                          onClick={() => setRenameProfileDialog({ open: true, profile: selectedProfile, name: selectedProfile.name || "" })}
+                        >
+                          改名
+                        </Button>
+                        <Button size="small" variant="outlined" startIcon={<PasswordRoundedIcon />} onClick={() => handleResetProfilePassword(selectedProfile)}>
+                          重置口令
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => setBindDialog({ open: true, profile: selectedProfile, skinId: selectedProfile.boundSkinId || "" })}
+                        >
+                          设置材质
+                        </Button>
+                        <Button size="small" color="error" variant="outlined" startIcon={<DeleteRoundedIcon />} onClick={() => handleDeleteProfile(selectedProfile)}>
+                          删除
+                        </Button>
+                      </Stack>
+                      <FormControlLabel
+                        control={
+                          <Switch
+                            checked={selectedProfile.isEnabled !== false}
+                            onChange={(event) => handleToggleProfileEnabled(selectedProfile, event.target.checked)}
+                          />
+                        }
+                        label={selectedProfile.isEnabled !== false ? "已启用" : "已禁用"}
+                      />
+                    </Stack>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card>
+                  <CardContent>
+                    <Typography color="text.secondary">暂无角色，请先创建。</Typography>
+                  </CardContent>
+                </Card>
+              )}
+            </Grid>
+          </Grid>
         </Stack>
       );
     }
@@ -655,25 +957,60 @@ export default function ConsolePage() {
       return (
         <Stack spacing={2}>
           <SectionHeader title="个人资料" subtitle="头像、Microsoft 绑定状态、基础资料。"/>
-          <Card>
-            <CardContent>
-              <Stack direction="row" spacing={1.5} alignItems="center">
-                <Avatar sx={{ width: 56, height: 56, bgcolor: "primary.main" }}>
-                  {(sessionPayload?.user?.username || "U").slice(0, 1).toUpperCase()}
-                </Avatar>
-                <Box>
-                  <Typography variant="h6">{sessionPayload?.user?.username || "未登录用户"}</Typography>
-                  <Typography color="text.secondary">{sessionPayload?.user?.email || "无邮箱"}</Typography>
-                </Box>
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <Card>
+                <CardContent>
+                  <Stack spacing={1.2} alignItems="center">
+                    <Avatar src={avatarUrl || undefined} sx={{ width: 108, height: 108, bgcolor: "primary.main" }}>
+                      {(sessionPayload?.user?.username || "U").slice(0, 1).toUpperCase()}
+                    </Avatar>
+                    <Button component="label" size="small" variant="outlined">
+                      更换头像
+                      <input hidden type="file" accept="image/*" onChange={handleChangeAvatar} />
+                    </Button>
+                  </Stack>
+                </CardContent>
+              </Card>
+            </Grid>
+            <Grid size={{ xs: 12, md: 8 }}>
+              <Stack spacing={2}>
+                <Card>
+                  <CardContent>
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.2} alignItems={{ sm: "center" }}>
+                      <Chip
+                        color={sessionPayload?.oidc ? "success" : "default"}
+                        label={sessionPayload?.oidc ? "Microsoft / OIDC 已绑定" : "尚未绑定 Microsoft"}
+                      />
+                      <Button size="small" variant="contained" startIcon={<LinkRoundedIcon />} onClick={startOidcLogin}>
+                        {sessionPayload?.oidc ? "重新绑定" : "去绑定"}
+                      </Button>
+                      <Button size="small" variant="outlined" startIcon={<LinkOffRoundedIcon />} onClick={handleLogout}>
+                        解绑并退出
+                      </Button>
+                    </Stack>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent>
+                    <Stack spacing={1.2}>
+                      <Typography variant="body2">账号 ID：{sessionPayload?.user?.id || "-"}</Typography>
+                      <TextField
+                        size="small"
+                        label="昵称"
+                        value={nickname}
+                        onChange={(event) => setNickname(event.target.value)}
+                        placeholder={sessionPayload?.user?.username || ""}
+                      />
+                      <Typography variant="body2" color="text.secondary">
+                        邮箱：{sessionPayload?.user?.email || "-"}
+                      </Typography>
+                    </Stack>
+                  </CardContent>
+                </Card>
               </Stack>
-              <Box sx={{ mt: 2 }}>
-                <Chip
-                  color={sessionPayload?.oidc ? "success" : "default"}
-                  label={sessionPayload?.oidc ? "Microsoft / OIDC 已绑定" : "尚未绑定 OIDC 账号"}
-                />
-              </Box>
-            </CardContent>
-          </Card>
+            </Grid>
+          </Grid>
         </Stack>
       );
     }
@@ -1011,6 +1348,83 @@ export default function ConsolePage() {
             />
             <Button variant="contained" onClick={handleCloneLibrarySkin}>
               添加并保存
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={createProfileDialog.open} onClose={() => setCreateProfileDialog({ open: false, name: "" })} maxWidth="sm" fullWidth>
+        <DialogTitle>新增角色</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              label="角色名称"
+              value={createProfileDialog.name}
+              onChange={(event) => setCreateProfileDialog((prev) => ({ ...prev, name: event.target.value }))}
+              fullWidth
+            />
+            <Button variant="contained" onClick={handleCreateProfile}>
+              创建并生成口令
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={renameProfileDialog.open}
+        onClose={() => setRenameProfileDialog({ open: false, profile: null, name: "" })}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>角色改名</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              label="新名称"
+              value={renameProfileDialog.name}
+              onChange={(event) => setRenameProfileDialog((prev) => ({ ...prev, name: event.target.value }))}
+              fullWidth
+            />
+            <Button variant="contained" onClick={handleRenameProfile}>
+              保存
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={passwordDialog.open} onClose={() => setPasswordDialog({ open: false, title: "", password: "" })} maxWidth="sm" fullWidth>
+        <DialogTitle>{passwordDialog.title || "角色口令"}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Alert severity="warning">该口令仅展示一次，请立即保存。</Alert>
+            <TextField value={passwordDialog.password || ""} fullWidth InputProps={{ readOnly: true }} />
+            <Button variant="contained" onClick={() => setPasswordDialog({ open: false, title: "", password: "" })}>
+              我已保存
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bindDialog.open} onClose={() => setBindDialog({ open: false, profile: null, skinId: "" })} maxWidth="sm" fullWidth>
+        <DialogTitle>设置角色材质</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              select
+              label="选择我的衣柜材质"
+              value={bindDialog.skinId}
+              onChange={(event) => setBindDialog((prev) => ({ ...prev, skinId: event.target.value }))}
+              fullWidth
+            >
+              <MenuItem value="">不绑定材质</MenuItem>
+              {mySkins.map((skin) => (
+                <MenuItem key={skin.id} value={skin.id}>
+                  {skin.name}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button variant="contained" onClick={handleBindProfileSkin}>
+              保存材质设置
             </Button>
           </Stack>
         </DialogContent>
