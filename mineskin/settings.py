@@ -58,6 +58,10 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "replace-this-in-production")
 DEBUG = env_bool("DJANGO_DEBUG", True)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
 
+# 用于“游戏口令全平台唯一”指纹的 pepper（不要泄露）。
+# 默认回退到 SECRET_KEY，避免必须配置。
+GAME_PASSWORD_FINGERPRINT_PEPPER = os.getenv("GAME_PASSWORD_FINGERPRINT_PEPPER", "")
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",

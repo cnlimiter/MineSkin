@@ -1,8 +1,10 @@
 import logging
+import secrets
 
-from django.contrib.auth import authenticate
 from django.conf import settings
+from django.contrib.auth import authenticate, get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -74,7 +76,11 @@ def _get_or_create_profile(user) -> GameProfile:
         suffix_str = str(suffix)
         candidate = f"{base_name[: 16 - len(suffix_str)]}{suffix_str}"
         suffix += 1
-    return GameProfile.objects.create(user=user, name=candidate)
+    profile = GameProfile.objects.create(user=user, name=candidate)
+    # 兼容旧逻辑：首次自动创建 profile 时生成随机游戏口令（不对外暴露，后续可在用户中心重置）。
+    profile.set_game_password(secrets.token_urlsafe(18))
+    profile.save(update_fields=["game_password_hash", "game_password_fingerprint", "updated_at"])
+    return profile
 
 
 def _ygg_error(
@@ -112,18 +118,86 @@ class AuthenticateView(APIView):
                 http_status=status.HTTP_400_BAD_REQUEST,
             )
 
-        user = authenticate(
-            request=request,
-            username=serializer.validated_data["username"],
-            password=serializer.validated_data["password"],
-        )
-        if user is None:
+        username = serializer.validated_data["username"]
+        raw_password = serializer.validated_data["password"]
+        profile_id = serializer.validated_data.get("profileId")
+
+        user = None
+        profile = None
+        auth_mode = "legacy"
+
+        if profile_id:
+            auth_mode = "profile"
+            User = get_user_model()
+            user = User.objects.filter(username=username).first()
+            if user is not None:
+                candidate = get_profile_by_uuid(profile_id)
+                if candidate is not None and candidate.user_id == user.pk:
+                    profile = candidate
+
+            if profile is None or (not profile.can_login) or (not profile.check_game_password(raw_password)):
+                _audit_event(
+                    request,
+                    level="warning",
+                    event="ygg_authenticate_failed",
+                    username=username,
+                    profile_id=(profile_id or ""),
+                    reason="invalid_credentials",
+                    mode=auth_mode,
+                )
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Invalid credentials. Invalid username or password.",
+                    cause="UserMigratedException",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
+        else:
+            user = authenticate(
+                request=request,
+                username=username,
+                password=raw_password,
+            )
+            if user is None:
+                _audit_event(
+                    request,
+                    level="warning",
+                    event="ygg_authenticate_failed",
+                    username=username,
+                    reason="invalid_credentials",
+                    mode=auth_mode,
+                )
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Invalid credentials. Invalid username or password.",
+                    cause="UserMigratedException",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
+
+            profile = _get_or_create_profile(user)
+            if not profile.can_login:
+                _audit_event(
+                    request,
+                    level="warning",
+                    event="ygg_authenticate_failed",
+                    username=username,
+                    profile_id=profile.uuid.hex,
+                    reason="profile_disabled",
+                    mode=auth_mode,
+                )
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Account disabled or restricted.",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
+
+        if user is None or profile is None:
             _audit_event(
                 request,
                 level="warning",
                 event="ygg_authenticate_failed",
-                username=serializer.validated_data["username"],
-                reason="invalid_credentials",
+                username=username,
+                reason="unexpected_state",
+                mode=auth_mode,
             )
             return _ygg_error(
                 error="ForbiddenOperationException",
@@ -132,18 +206,23 @@ class AuthenticateView(APIView):
                 http_status=status.HTTP_403_FORBIDDEN,
             )
 
-        profile = _get_or_create_profile(user)
         revoke_profile_tokens(profile)
         _, access_token, client_token = issue_tokens(
             profile=profile,
             client_token=serializer.validated_data.get("clientToken"),
         )
 
+        profile.last_used_at = timezone.now()
+        profile.save(update_fields=["last_used_at", "updated_at"])
+
+        available_profiles = list(
+            GameProfile.objects.filter(user=user, is_enabled=True).exclude(role=GameProfile.ROLE_RESTRICTED)
+        )
         payload = {
             "accessToken": access_token,
             "clientToken": client_token,
             "selectedProfile": profile.as_yggdrasil_profile(),
-            "availableProfiles": [profile.as_yggdrasil_profile()],
+            "availableProfiles": [p.as_yggdrasil_profile() for p in available_profiles] or [profile.as_yggdrasil_profile()],
         }
         if serializer.validated_data.get("requestUser"):
             payload["user"] = {"id": str(user.pk), "properties": []}
@@ -153,6 +232,7 @@ class AuthenticateView(APIView):
             event="ygg_authenticate_succeeded",
             username=user.username,
             profile_id=profile.uuid.hex,
+            mode=auth_mode,
         )
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -365,18 +445,41 @@ class SignoutView(APIView):
                 http_status=status.HTTP_403_FORBIDDEN,
             )
 
-        user = authenticate(
-            request=request,
-            username=serializer.validated_data["username"],
-            password=serializer.validated_data["password"],
-        )
-        if user is None:
-            return _ygg_error(
-                error="ForbiddenOperationException",
-                message="Invalid credentials. Invalid username or password.",
-                cause="UserMigratedException",
-                http_status=status.HTTP_403_FORBIDDEN,
+        username = serializer.validated_data["username"]
+        raw_password = serializer.validated_data["password"]
+        profile_id = serializer.validated_data.get("profileId")
+
+        if profile_id:
+            User = get_user_model()
+            user = User.objects.filter(username=username).first()
+            if user is None:
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Invalid credentials. Invalid username or password.",
+                    cause="UserMigratedException",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
+            profile = get_profile_by_uuid(profile_id)
+            if profile is None or profile.user_id != user.pk or (not profile.check_game_password(raw_password)):
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Invalid credentials. Invalid username or password.",
+                    cause="UserMigratedException",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
+        else:
+            user = authenticate(
+                request=request,
+                username=username,
+                password=raw_password,
             )
+            if user is None:
+                return _ygg_error(
+                    error="ForbiddenOperationException",
+                    message="Invalid credentials. Invalid username or password.",
+                    cause="UserMigratedException",
+                    http_status=status.HTTP_403_FORBIDDEN,
+                )
 
         signout_user_tokens(user)
         return Response({}, status=status.HTTP_204_NO_CONTENT)
@@ -391,7 +494,7 @@ class SessionProfileView(APIView):
         require_signature = unsigned_param == "false"
 
         profile = get_profile_by_uuid(profile_id)
-        if profile is None:
+        if profile is None or not profile.can_login:
             return Response({}, status=status.HTTP_204_NO_CONTENT)
 
         return Response(

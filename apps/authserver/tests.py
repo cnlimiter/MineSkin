@@ -538,3 +538,65 @@ class YggdrasilAuthTests(APITestCase):
         joined_logs = "\n".join(captured_logs.output)
         self.assertIn("event=ygg_authenticate_failed", joined_logs)
         self.assertIn("reason=invalid_credentials", joined_logs)
+
+    def test_authenticate_with_profile_id_uses_game_password(self):
+        profile = GameProfile.objects.create(user=self.user, name="DemoProfile")
+        profile.set_game_password("game_password_456")
+        profile.save(update_fields=["game_password_hash", "game_password_fingerprint", "updated_at"])
+
+        response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "game_password_456",
+                "profileId": profile.uuid.hex,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["selectedProfile"]["id"], profile.uuid.hex)
+        self.assertEqual(response.data["selectedProfile"]["name"], profile.name)
+
+    def test_authenticate_with_profile_id_rejects_disabled_profile(self):
+        profile = GameProfile.objects.create(user=self.user, name="DisabledProfile", is_enabled=False)
+        profile.set_game_password("game_password_disabled")
+        profile.save(update_fields=["game_password_hash", "game_password_fingerprint", "updated_at"])
+
+        response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "game_password_disabled",
+                "profileId": profile.uuid.hex,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["error"], "ForbiddenOperationException")
+
+    def test_validate_fails_when_profile_disabled_after_issue(self):
+        auth_response = self.client.post(
+            reverse("yggdrasil-authenticate"),
+            {
+                "username": self.user.username,
+                "password": "demo_password_123",
+            },
+            format="json",
+        )
+        self.assertEqual(auth_response.status_code, 200)
+        access_token = auth_response.data["accessToken"]
+        client_token = auth_response.data["clientToken"]
+        profile_id = auth_response.data["selectedProfile"]["id"]
+
+        profile = GameProfile.objects.get(uuid=uuid.UUID(hex=profile_id))
+        profile.is_enabled = False
+        profile.save(update_fields=["is_enabled", "updated_at"])
+
+        validate_response = self.client.post(
+            reverse("yggdrasil-validate"),
+            {"accessToken": access_token, "clientToken": client_token},
+            format="json",
+        )
+        self.assertEqual(validate_response.status_code, 403)

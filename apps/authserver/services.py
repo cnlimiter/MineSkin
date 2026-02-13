@@ -62,7 +62,13 @@ def validate_token(access_token: str, client_token: str | None = None) -> Yggdra
     token_hash = _hash_token(access_token)
     token_record = (
         YggdrasilToken.objects.select_related("profile", "profile__user")
-        .filter(access_token_hash=token_hash, is_active=True, expires_at__gt=timezone.now())
+        .filter(
+            access_token_hash=token_hash,
+            is_active=True,
+            expires_at__gt=timezone.now(),
+            profile__is_enabled=True,
+        )
+        .exclude(profile__role=GameProfile.ROLE_RESTRICTED)
         .first()
     )
     if token_record is None:
@@ -139,11 +145,13 @@ def find_joined_profile(username: str, server_id: str) -> GameProfile | None:
         YggdrasilToken.objects.select_related("profile")
         .filter(
             profile__name=username,
+            profile__is_enabled=True,
             is_active=True,
             expires_at__gt=timezone.now(),
             joined_server_id=server_id,
             join_expires_at__gt=timezone.now(),
         )
+        .exclude(profile__role=GameProfile.ROLE_RESTRICTED)
         .order_by("-updated_at")
         .first()
     )

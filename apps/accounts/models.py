@@ -1,11 +1,26 @@
 import uuid
+import hashlib
+import hmac
 
 from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 from django.utils import timezone
 
 
 class GameProfile(models.Model):
+    ROLE_PLAYER = "player"
+    ROLE_SKIN_CREATOR = "skin_creator"
+    ROLE_ADMIN = "admin"
+    ROLE_RESTRICTED = "restricted"
+
+    ROLE_CHOICES = [
+        (ROLE_PLAYER, "Player"),
+        (ROLE_SKIN_CREATOR, "Skin creator"),
+        (ROLE_ADMIN, "Admin"),
+        (ROLE_RESTRICTED, "Restricted"),
+    ]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -13,6 +28,12 @@ class GameProfile(models.Model):
     )
     name = models.CharField(max_length=16, unique=True, db_index=True)
     uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True, db_index=True)
+    role = models.CharField(max_length=32, choices=ROLE_CHOICES, default=ROLE_PLAYER, db_index=True)
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    game_password_hash = models.CharField(max_length=255, blank=True)
+    # 全平台唯一性约束：指纹是确定性的（带 pepper 的 HMAC），用于唯一索引；真正校验仍使用哈希。
+    game_password_fingerprint = models.CharField(max_length=64, blank=True, null=True, unique=True, db_index=True)
+    last_used_at = models.DateTimeField(blank=True, null=True, db_index=True)
     skin_url = models.URLField(max_length=1024, blank=True)
     cape_url = models.URLField(max_length=1024, blank=True)
     bound_skin = models.ForeignKey(
@@ -30,6 +51,25 @@ class GameProfile(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name}({self.user})"
+
+    @staticmethod
+    def _password_fingerprint(raw_password: str) -> str:
+        pepper = (getattr(settings, "GAME_PASSWORD_FINGERPRINT_PEPPER", "") or settings.SECRET_KEY).encode("utf-8")
+        msg = (raw_password or "").encode("utf-8")
+        return hmac.new(pepper, msg, hashlib.sha256).hexdigest()
+
+    @property
+    def can_login(self) -> bool:
+        return bool(self.is_enabled and self.role != self.ROLE_RESTRICTED)
+
+    def set_game_password(self, raw_password: str) -> None:
+        self.game_password_hash = make_password(raw_password)
+        self.game_password_fingerprint = self._password_fingerprint(raw_password)
+
+    def check_game_password(self, raw_password: str) -> bool:
+        if not self.game_password_hash:
+            return False
+        return check_password(raw_password, self.game_password_hash)
 
     def as_yggdrasil_profile(self) -> dict[str, str]:
         return {"id": self.uuid.hex, "name": self.name}

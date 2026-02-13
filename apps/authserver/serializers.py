@@ -4,6 +4,7 @@ from rest_framework import serializers
 class AuthenticateSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    profileId = serializers.CharField(required=False, allow_blank=False, max_length=64)
     clientToken = serializers.CharField(required=False, allow_blank=False, max_length=128)
     requestUser = serializers.BooleanField(required=False, default=False)
 
@@ -47,3 +48,4 @@ class JoinSerializer(serializers.Serializer):
 class SignoutSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    profileId = serializers.CharField(required=False, allow_blank=False, max_length=64)
