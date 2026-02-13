@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework.test import APITestCase
+from rest_framework.test import APIClient
 
 from .models import GameProfile, PointTransaction, SkinLibraryItem, UserProgress
 from .services import award_points
@@ -78,6 +79,32 @@ class ProfileApiTests(APITestCase):
         created = GameProfile.objects.get(uuid=uuid.UUID(hex=response.data["profile"]["id"]))
         self.assertTrue(created.game_password_hash)
         self.assertTrue(created.game_password_fingerprint)
+
+    def test_create_profile_with_csrf_and_origin_succeeds(self):
+        # 浏览器跨源（5173 -> 8000）会带 Origin，Django 会进行 CSRF origin 校验。
+        origin = "http://127.0.0.1:5173"
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.user)
+
+        session_resp = client.get("/api/oidc/session", HTTP_ORIGIN=origin)
+        self.assertEqual(session_resp.status_code, 200)
+        csrf_token = session_resp.cookies.get("csrftoken").value
+
+        base = "OriginProfile"
+        name = base
+        suffix = 1
+        while GameProfile.objects.filter(name=name).exists():
+            name = f"{base}{suffix}"
+            suffix += 1
+
+        response = client.post(
+            reverse("profiles-me"),
+            {"name": name},
+            format="json",
+            HTTP_ORIGIN=origin,
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(response.status_code, 201)
 
     def test_set_default_switches_default_profile(self):
         self.client.force_login(self.user)
