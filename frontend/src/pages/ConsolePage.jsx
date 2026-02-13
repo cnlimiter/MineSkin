@@ -60,18 +60,22 @@ import {
   createProfile,
   deleteProfile,
   deleteSkin,
+  fetchCheckinStatus,
   fetchMySkins,
   fetchProfiles,
   fetchProgress,
   fetchSession,
   fetchSkinLibrary,
+  fetchUserProfile,
   logoutOidc,
+  performCheckin,
   renameProfile,
   resetProfilePassword,
   setDefaultProfile,
   setProfileEnabled,
   startOidcLogin,
   unbindSkin,
+  updateUserProfile,
   updateSkin,
   uploadSkin
 } from "../api";
@@ -166,6 +170,7 @@ export default function ConsolePage() {
   const [success, setSuccess] = useState("");
 
   const [sessionPayload, setSessionPayload] = useState(null);
+  const [checkinStatus, setCheckinStatus] = useState({ signedToday: false, streakDays: 0, lastSignedOn: null });
   const [profiles, setProfiles] = useState([]);
   const [progress, setProgress] = useState(null);
   const [mySkins, setMySkins] = useState([]);
@@ -194,20 +199,13 @@ export default function ConsolePage() {
     description: "",
     isPublic: false
   });
-  const [avatarUrl, setAvatarUrl] = useState(() => window.localStorage.getItem("console-avatar") || "");
-  const [nickname, setNickname] = useState(() => window.localStorage.getItem("console-nickname") || "");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [nickname, setNickname] = useState("");
+  const [nicknameDirty, setNicknameDirty] = useState(false);
 
   const activeSection = useMemo(() => parseSection(location.pathname), [location.pathname]);
   const selectedNav = activeSection === "upload-material" ? "wardrobe" : activeSection;
-  const isTodaySigned = useMemo(
-    () =>
-      (progress?.history || []).some(
-        (item) =>
-          item.action === "daily_login" &&
-          new Date(item.createdAt).toDateString() === new Date().toDateString()
-      ),
-    [progress?.history]
-  );
+  const isTodaySigned = Boolean(checkinStatus?.signedToday);
 
   const usageItems = useMemo(
     () => [
@@ -322,11 +320,13 @@ export default function ConsolePage() {
         return;
       }
 
-      const [profilePayload, progressPayload, myPayload, libraryPayload] = await Promise.all([
+      const [profilePayload, progressPayload, myPayload, libraryPayload, checkinPayload, userProfilePayload] = await Promise.all([
         fetchProfiles(),
         fetchProgress(),
         fetchMySkins("created"),
-        fetchSkinLibrary({ scope: "all", sort: "popular" })
+        fetchSkinLibrary({ scope: "all", sort: "popular" }),
+        fetchCheckinStatus(),
+        fetchUserProfile()
       ]);
 
       setSessionPayload(session);
@@ -334,6 +334,10 @@ export default function ConsolePage() {
       setProgress(progressPayload || null);
       setMySkins(myPayload.skins || []);
       setLibrarySkins(libraryPayload.skins || []);
+      setCheckinStatus(checkinPayload || { signedToday: false, streakDays: 0, lastSignedOn: null });
+      setAvatarUrl(userProfilePayload?.avatarUrl || "");
+      setNickname(userProfilePayload?.nickname || session.user?.username || "");
+      setNicknameDirty(false);
     } catch (err) {
       setError(err.message || "加载控制台数据失败。");
     } finally {
@@ -369,14 +373,6 @@ export default function ConsolePage() {
       setSelectedProfileId(profiles[0].id);
     }
   }, [profiles, selectedProfileId]);
-
-  useEffect(() => {
-    window.localStorage.setItem("console-avatar", avatarUrl || "");
-  }, [avatarUrl]);
-
-  useEffect(() => {
-    window.localStorage.setItem("console-nickname", nickname || "");
-  }, [nickname]);
 
   const resetFeedback = () => {
     setError("");
@@ -687,7 +683,7 @@ export default function ConsolePage() {
     }
   };
 
-  const handleChangeAvatar = (event) => {
+  const handleChangeAvatar = async (event) => {
     const file = event.target.files?.[0] || null;
     if (!file) {
       return;
@@ -696,12 +692,51 @@ export default function ConsolePage() {
       setError("头像文件必须是图片。");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setAvatarUrl(String(reader.result || ""));
+    setBusy(true);
+    resetFeedback();
+    try {
+      const payload = await updateUserProfile({ avatar: file });
+      setAvatarUrl(payload.avatarUrl || "");
       setSuccess("头像已更新。");
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setError(err.message || "头像更新失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveNickname = async () => {
+    setBusy(true);
+    resetFeedback();
+    try {
+      const payload = await updateUserProfile({ nickname: nickname.trim() });
+      setNickname(payload.nickname || "");
+      setNicknameDirty(false);
+      setSuccess("昵称已保存。");
+    } catch (err) {
+      setError(err.message || "昵称保存失败。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckin = async () => {
+    setBusy(true);
+    resetFeedback();
+    try {
+      const payload = await performCheckin();
+      setCheckinStatus(payload);
+      if (payload.awarded) {
+        setSuccess(`签到成功，获得 ${payload.pointsDelta || 0} 积分。`);
+      } else {
+        setSuccess("今天已经签到过了。");
+      }
+      await loadData();
+    } catch (err) {
+      setError(err.message || "签到失败。");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const renderMainContent = () => {
@@ -735,13 +770,15 @@ export default function ConsolePage() {
                 <CardContent>
                   <Typography variant="h6">签到</Typography>
                   <Typography color="text.secondary" sx={{ mt: 1 }}>
-                    {isTodaySigned ? "今日已签到（登录触发）" : "今日未签到，请重新登录触发签到奖励。"}
+                    {isTodaySigned
+                      ? `今日已签到，连续 ${checkinStatus.streakDays || 0} 天`
+                      : "今日未签到，点击下方按钮完成签到。"}
                   </Typography>
                   <Button
                     variant={isTodaySigned ? "outlined" : "contained"}
                     sx={{ mt: 2 }}
                     disabled={isTodaySigned}
-                    onClick={() => setSuccess("签到由每日首次登录自动完成，请重新登录。")}
+                    onClick={handleCheckin}
                   >
                     {isTodaySigned ? "今日已签" : "去签到"}
                   </Button>
@@ -986,7 +1023,7 @@ export default function ConsolePage() {
                         {sessionPayload?.oidc ? "重新绑定" : "去绑定"}
                       </Button>
                       <Button size="small" variant="outlined" startIcon={<LinkOffRoundedIcon />} onClick={handleLogout}>
-                        解绑并退出
+                        退出并解绑会话
                       </Button>
                     </Stack>
                   </CardContent>
@@ -999,9 +1036,15 @@ export default function ConsolePage() {
                         size="small"
                         label="昵称"
                         value={nickname}
-                        onChange={(event) => setNickname(event.target.value)}
+                        onChange={(event) => {
+                          setNickname(event.target.value);
+                          setNicknameDirty(true);
+                        }}
                         placeholder={sessionPayload?.user?.username || ""}
                       />
+                      <Button size="small" variant="contained" disabled={!nicknameDirty} onClick={handleSaveNickname}>
+                        保存昵称
+                      </Button>
                       <Typography variant="body2" color="text.secondary">
                         邮箱：{sessionPayload?.user?.email || "-"}
                       </Typography>

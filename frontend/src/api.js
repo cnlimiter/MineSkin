@@ -40,6 +40,45 @@ export async function fetchSession() {
   return response.json();
 }
 
+export async function fetchUserProfile() {
+  const response = await apiFetch("/api/oidc/profile");
+  if (!response.ok) {
+    throw new Error("加载用户资料失败");
+  }
+  return response.json();
+}
+
+export async function updateUserProfile(payload) {
+  const csrfToken = readCookie("csrftoken");
+  let body;
+  const headers = {
+    "X-CSRFToken": csrfToken
+  };
+  if (payload.avatar instanceof File) {
+    const formData = new FormData();
+    if (typeof payload.nickname === "string") {
+      formData.set("nickname", payload.nickname);
+    }
+    formData.set("avatar", payload.avatar);
+    body = formData;
+  } else {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(payload);
+  }
+
+  const response = await apiFetch("/api/oidc/profile", {
+    method: "PATCH",
+    headers,
+    body
+  });
+  if (!response.ok) {
+    const bodyPayload = await response.json().catch(() => ({}));
+    const detail = bodyPayload.nickname?.[0] || bodyPayload.avatar?.[0] || bodyPayload.error || "更新用户资料失败";
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
 export function startOidcLogin() {
   const next = `${window.location.origin}/auth/callback`;
   const query = new URLSearchParams({ next });
@@ -161,6 +200,28 @@ export async function fetchProgress() {
   const response = await apiFetch("/api/profiles/me/progress");
   if (!response.ok) {
     throw new Error("加载积分等级失败");
+  }
+  return response.json();
+}
+
+export async function fetchCheckinStatus() {
+  const response = await apiFetch("/api/profiles/me/checkin");
+  if (!response.ok) {
+    throw new Error("加载签到状态失败");
+  }
+  return response.json();
+}
+
+export async function performCheckin() {
+  const csrfToken = readCookie("csrftoken");
+  const response = await apiFetch("/api/profiles/me/checkin", {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": csrfToken
+    }
+  });
+  if (!response.ok) {
+    throw new Error("签到失败");
   }
   return response.json();
 }

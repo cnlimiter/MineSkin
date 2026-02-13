@@ -5,10 +5,12 @@ from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.test import override_settings
 from django.utils import timezone
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import GameProfile, PointTransaction, UserProgress, YggdrasilToken
 from datetime import timedelta
+from .models import UserProfile
 
 
 @override_settings(
@@ -218,6 +220,35 @@ class OIDCTests(APITestCase):
         response = self.client.get(reverse("oidc-session"))
         self.assertEqual(response.status_code, 200)
         self.assertIn("csrftoken", response.cookies)
+        self.assertIn("profile", response.data)
+
+    def test_profile_endpoint_supports_nickname_and_avatar(self):
+        user = get_user_model().objects.create_user(
+            username="profile_user",
+            email="profile@example.com",
+            password="pwd12345678",
+        )
+        self.client.force_login(user)
+
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+            content_type="image/png",
+        )
+        patch_resp = self.client.patch(
+            reverse("oidc-profile"),
+            {"nickname": "新昵称", "avatar": avatar},
+            format="multipart",
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.data["nickname"], "新昵称")
+        self.assertTrue(patch_resp.data["avatarUrl"])
+
+        get_resp = self.client.get(reverse("oidc-profile"))
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(get_resp.data["nickname"], "新昵称")
+        self.assertTrue(get_resp.data["avatarUrl"])
+        self.assertTrue(UserProfile.objects.filter(user=user).exists())
 
     def test_logout_cleans_session_and_tokens(self):
         user = get_user_model().objects.create_user(

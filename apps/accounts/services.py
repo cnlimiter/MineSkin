@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 import secrets
 
 from django.contrib.auth import get_user_model
@@ -11,6 +12,7 @@ from django.utils import timezone
 from .models import GameProfile, PointTransaction, UserProgress
 
 User = get_user_model()
+ACTION_DAILY_CHECKIN = "daily_checkin"
 
 
 LEVEL_THRESHOLDS = {
@@ -31,6 +33,7 @@ LEVEL_NAMES = {
 
 POINT_RULES = {
     PointTransaction.ACTION_DAILY_LOGIN: {"points": 5, "daily_limit": 1},
+    ACTION_DAILY_CHECKIN: {"points": 5, "daily_limit": 1},
     PointTransaction.ACTION_SKIN_UPLOAD: {"points": 10, "daily_limit": 3},
     PointTransaction.ACTION_PROFILE_BIND: {"points": 3, "daily_limit": 3},
     PointTransaction.ACTION_SKIN_USED: {"points": 2, "daily_limit": 5},
@@ -207,6 +210,7 @@ def progress_payload(user: User, history_limit: int = 100) -> dict:
         ],
         "rules": {
             "dailyLogin": POINT_RULES[PointTransaction.ACTION_DAILY_LOGIN],
+            "dailyCheckin": POINT_RULES[ACTION_DAILY_CHECKIN],
             "skinUpload": POINT_RULES[PointTransaction.ACTION_SKIN_UPLOAD],
             "profileBind": POINT_RULES[PointTransaction.ACTION_PROFILE_BIND],
             "skinUsed": POINT_RULES[PointTransaction.ACTION_SKIN_USED],
@@ -216,6 +220,50 @@ def progress_payload(user: User, history_limit: int = 100) -> dict:
             "profileCreationRemaining": profile_remaining,
             "profileCreationLimitReached": profile_remaining <= 0,
         },
+    }
+
+
+def checkin_status_payload(user: User) -> dict:
+    today = timezone.localdate()
+    checked_days = list(
+        PointTransaction.objects.filter(
+            user=user,
+            action=ACTION_DAILY_CHECKIN,
+        )
+        .order_by("-day_bucket")
+        .values_list("day_bucket", flat=True)
+    )
+    checked_set = set(checked_days)
+    signed_today = today in checked_set
+    last_signed_on = checked_days[0] if checked_days else None
+
+    streak_anchor = last_signed_on
+    streak = 0
+    cursor = streak_anchor
+    while cursor and cursor in checked_set:
+        streak += 1
+        cursor = cursor - timedelta(days=1)
+
+    return {
+        "signedToday": signed_today,
+        "streakDays": streak,
+        "lastSignedOn": last_signed_on,
+        "rule": POINT_RULES[ACTION_DAILY_CHECKIN],
+    }
+
+
+def perform_daily_checkin(user: User) -> dict:
+    result = award_points(
+        user=user,
+        action=ACTION_DAILY_CHECKIN,
+        metadata={"source": "manual_checkin"},
+    )
+    status = checkin_status_payload(user)
+    return {
+        "awarded": result.granted,
+        "reason": result.reason,
+        "pointsDelta": POINT_RULES[ACTION_DAILY_CHECKIN]["points"] if result.granted else 0,
+        **status,
     }
 
 

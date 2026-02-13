@@ -7,7 +7,10 @@ from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.parsers import FormParser, MultiPartParser, JSONParser
 from rest_framework.response import Response
+from rest_framework import serializers
 from rest_framework.views import APIView
 
 from authlib.integrations.django_client import OAuth
@@ -16,7 +19,7 @@ from apps.authserver.services import signout_user_tokens
 from apps.accounts.models import PointTransaction
 from apps.accounts.services import award_points
 
-from .models import OIDCIdentity
+from .models import OIDCIdentity, UserProfile
 
 
 def _oidc_ready() -> bool:
@@ -165,6 +168,35 @@ def _pop_oidc_next_url(request) -> str:
     return request.session.pop("oidc_login_next", "")
 
 
+def _get_or_create_user_profile(user):
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    return profile
+
+
+def _user_profile_payload(request, user):
+    profile = _get_or_create_user_profile(user)
+    avatar_url = ""
+    if profile.avatar:
+        avatar_url = request.build_absolute_uri(profile.avatar.url)
+    return {
+        "nickname": profile.nickname or user.username,
+        "avatarUrl": avatar_url,
+    }
+
+
+class UserProfileUpdateSerializer(serializers.Serializer):
+    nickname = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    avatar = serializers.FileField(required=False)
+
+    def validate_avatar(self, value):
+        content_type = getattr(value, "content_type", "") or ""
+        if content_type and not content_type.startswith("image/"):
+            raise serializers.ValidationError("头像文件必须是图片。")
+        if value.size > 2 * 1024 * 1024:
+            raise serializers.ValidationError("头像大小不能超过 2MB。")
+        return value
+
+
 class OIDCLoginView(APIView):
     authentication_classes = []
     permission_classes = []
@@ -281,6 +313,7 @@ class OIDCCallbackView(APIView):
                     "createdUser": created_user,
                     "linkedByEmail": linked_by_email,
                 },
+                "profile": _user_profile_payload(request, user),
             },
             status=status.HTTP_200_OK,
         )
@@ -328,6 +361,7 @@ class OIDCSessionView(APIView):
                 "username": request.user.username,
                 "email": request.user.email,
             },
+            "profile": _user_profile_payload(request, request.user),
         }
         if identity:
             payload["oidc"] = {
@@ -335,3 +369,34 @@ class OIDCSessionView(APIView):
                 "subject": identity.subject,
             }
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class UserProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def get(self, request):
+        return Response(_user_profile_payload(request, request.user), status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        serializer = UserProfileUpdateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        profile = _get_or_create_user_profile(request.user)
+        changed_fields = []
+
+        if "nickname" in serializer.validated_data:
+            profile.nickname = serializer.validated_data["nickname"].strip()
+            changed_fields.append("nickname")
+        if "avatar" in serializer.validated_data:
+            if profile.avatar:
+                profile.avatar.delete(save=False)
+            profile.avatar = serializer.validated_data["avatar"]
+            changed_fields.append("avatar")
+
+        if changed_fields:
+            changed_fields.append("updated_at")
+            profile.save(update_fields=changed_fields)
+
+        return Response(_user_profile_payload(request, request.user), status=status.HTTP_200_OK)

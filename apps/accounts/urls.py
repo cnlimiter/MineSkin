@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    MyCheckinView,
     MyProfilesView,
     MyProgressView,
     MySkinListView,
@@ -21,6 +22,7 @@ from .views import (
 urlpatterns = [
     path("me", MyProfilesView.as_view(), name="profiles-me"),
     path("me/progress", MyProgressView.as_view(), name="profiles-progress"),
+    path("me/checkin", MyCheckinView.as_view(), name="profiles-checkin"),
     path("me/skins", MySkinListView.as_view(), name="profiles-my-skins"),
     path("<str:profile_id>", ProfileDetailView.as_view(), name="profiles-detail"),
     path("<str:profile_id>/default", ProfileSetDefaultView.as_view(), name="profiles-default"),

@@ -23,6 +23,7 @@ from .serializers import (
     UserProgressSerializer,
 )
 from .services import award_points, create_game_profile, progress_payload, reset_game_profile_password
+from .services import checkin_status_payload, perform_daily_checkin
 
 
 def _parse_profile_uuid(profile_id: str) -> uuid.UUID | None:
@@ -243,6 +244,18 @@ class MyProgressView(APIView):
         serializer = UserProgressSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
+
+
+class MyCheckinView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        payload = checkin_status_payload(request.user)
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        payload = perform_daily_checkin(request.user)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class SkinUploadView(APIView):

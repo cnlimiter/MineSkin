@@ -274,6 +274,29 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(len(response.data["history"]), 1)
         self.assertEqual(response.data["history"][0]["action"], PointTransaction.ACTION_DAILY_LOGIN)
 
+    def test_checkin_status_defaults_to_unsigned(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("profiles-checkin"))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["signedToday"])
+        self.assertEqual(response.data["streakDays"], 0)
+
+    def test_checkin_awards_only_once_per_day(self):
+        self.client.force_login(self.user)
+
+        first = self.client.post(reverse("profiles-checkin"), {}, format="json")
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.data["awarded"])
+        self.assertTrue(first.data["signedToday"])
+
+        second = self.client.post(reverse("profiles-checkin"), {}, format="json")
+        self.assertEqual(second.status_code, 200)
+        self.assertFalse(second.data["awarded"])
+        self.assertEqual(second.data["reason"], "daily_limit_reached")
+
+        progress = UserProgress.objects.get(user=self.user)
+        self.assertEqual(progress.points, 5)
+
     def test_skin_upload_success_and_award_points(self):
         self.client.force_login(self.user)
         file = SimpleUploadedFile("skin.png", self._png_bytes(64, 64), content_type="image/png")
