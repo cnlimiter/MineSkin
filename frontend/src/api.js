@@ -209,6 +209,43 @@ export async function uploadSkin(payload) {
   return response.json();
 }
 
+function normalizeUploadFileName(input) {
+  const trimmed = (input || "").trim();
+  if (!trimmed) {
+    return "wardrobe-skin.png";
+  }
+  const base = trimmed
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(/\s+/g, "-")
+    .slice(0, 48);
+  return `${base || "wardrobe-skin"}.png`;
+}
+
+export async function cloneLibrarySkinToWardrobe(skin, customName) {
+  if (!skin?.imageUrl) {
+    throw new Error("无效的皮肤资源。");
+  }
+  const targetName = (customName || skin.name || "未命名皮肤").trim();
+  if (!targetName) {
+    throw new Error("请填写材质名称。");
+  }
+
+  const sourceResponse = await fetch(skin.imageUrl, { credentials: "include" });
+  if (!sourceResponse.ok) {
+    throw new Error("下载皮肤资源失败。");
+  }
+
+  const blob = await sourceResponse.blob();
+  const contentType = blob.type || "image/png";
+  const file = new File([blob], normalizeUploadFileName(targetName), { type: contentType });
+  return uploadSkin({
+    name: targetName,
+    description: skin.description || "",
+    isPublic: false,
+    file
+  });
+}
+
 export async function updateSkin(skinId, payload) {
   const csrfToken = readCookie("csrftoken");
   const response = await apiFetch(`/api/profiles/skins/${skinId}`, {
