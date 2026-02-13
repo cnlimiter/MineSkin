@@ -711,12 +711,15 @@ export default function ProfileTexturesPage() {
                       <Card elevation={0} sx={{ border: "1px solid rgba(98,0,238,0.18)" }}>
                         <CardContent>
                           <Stack spacing={1.2}>
-                            <Box
-                              component="img"
-                              src={skin.imageUrl}
-                              alt={skin.name}
-                              sx={{ width: "100%", height: 180, objectFit: "cover", borderRadius: 1.5 }}
-                            />
+                            <Box sx={{ width: "100%", height: 180, borderRadius: 1.5, overflow: "hidden" }}>
+                              <SkinPreview3D
+                                imageUrl={skin.imageUrl}
+                                width="100%"
+                                height="100%"
+                                title=""
+                                interactive={false}
+                              />
+                            </Box>
                             <Typography variant="subtitle1">{skin.name}</Typography>
                             <Typography variant="caption" color="text.secondary">
                               使用次数：{skin.usageCount} | 尺寸：{skin.width}x{skin.height}
@@ -759,12 +762,15 @@ export default function ProfileTexturesPage() {
                       <Card elevation={0} sx={{ border: "1px solid rgba(3,218,198,0.22)" }}>
                         <CardContent>
                           <Stack spacing={1}>
-                            <Box
-                              component="img"
-                              src={skin.imageUrl}
-                              alt={skin.name}
-                              sx={{ width: "100%", height: 160, objectFit: "cover", borderRadius: 1.5 }}
-                            />
+                            <Box sx={{ width: "100%", height: 160, borderRadius: 1.5, overflow: "hidden" }}>
+                              <SkinPreview3D
+                                imageUrl={skin.imageUrl}
+                                width="100%"
+                                height="100%"
+                                title=""
+                                interactive={false}
+                              />
+                            </Box>
                             <Typography variant="subtitle1">{skin.name}</Typography>
                             <Typography variant="caption" color="text.secondary">
                               上传者：{skin.ownerName} | 使用次数：{skin.usageCount}

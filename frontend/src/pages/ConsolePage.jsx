@@ -1039,11 +1039,15 @@ export default function ConsolePage() {
                             <CardContent>
                               <Stack spacing={1.2}>
                                 <Box
-                                  component="img"
-                                  src={skin.imageUrl}
-                                  alt={skin.name}
-                                  sx={{ width: "100%", height: 180, objectFit: "cover", borderRadius: 1.5 }}
-                                />
+                                  sx={{
+                                    width: "100%",
+                                    height: 180,
+                                    borderRadius: 1.5,
+                                    overflow: "hidden"
+                                  }}
+                                >
+                                  <SkinPreview3D imageUrl={skin.imageUrl} width="100%" height="100%" title="" interactive={false} />
+                                </Box>
                                 <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
                                   {skin.name}
                                 </Typography>
@@ -1105,11 +1109,15 @@ export default function ConsolePage() {
                             <CardContent>
                               <Stack spacing={1}>
                                 <Box
-                                  component="img"
-                                  src={skin.imageUrl}
-                                  alt={skin.name}
-                                  sx={{ width: "100%", height: 160, objectFit: "cover", borderRadius: 1.5 }}
-                                />
+                                  sx={{
+                                    width: "100%",
+                                    height: 160,
+                                    borderRadius: 1.5,
+                                    overflow: "hidden"
+                                  }}
+                                >
+                                  <SkinPreview3D imageUrl={skin.imageUrl} width="100%" height="100%" title="" interactive={false} />
+                                </Box>
                                 <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
                                   {skin.name}
                                 </Typography>
