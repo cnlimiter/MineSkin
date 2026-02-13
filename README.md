@@ -79,10 +79,15 @@ npm run dev
 {
   "username": "demo_user",
   "password": "demo_password_123",
+  "profileId": "optional-profile-uuid-hex",
   "clientToken": "optional-client-token",
   "requestUser": true
 }
 ```
+
+说明：
+- 当携带 `profileId` 时，`password` 表示该游戏账号（profile）的“游戏口令”，用于多游戏账号登录。
+- 当不携带 `profileId` 时，走兼容模式：`password` 表示平台账号密码（旧客户端可继续使用）。
 
 - `GET /api/yggdrasil/hasJoined?username=<name>&accessToken=<token>&clientToken=<optional>`
 - `GET /api/yggdrasil/hasJoined?username=<name>&serverId=<server-hash>`
@@ -95,8 +100,14 @@ npm run dev
 - `GET /.well-known/yggdrasil.json`
 - `GET /api/healthz`
 - `GET /api/profiles/me`
+- `POST /api/profiles/me`（创建游戏账号，返回一次性 `gamePassword`）
 - `GET /api/profiles/me/progress`
 - `GET /api/profiles/me/skins?sort=created|usage`
+- `PATCH /api/profiles/<uuid>`（修改游戏名称）
+- `POST /api/profiles/<uuid>/default`（设为默认账号）
+- `POST /api/profiles/<uuid>/enabled`（启用/禁用账号）
+- `POST /api/profiles/<uuid>/reset-password`（重置游戏口令，返回一次性 `gamePassword`）
+- `POST /api/profiles/<uuid>/delete`（删除账号，需要 `{"confirm": true}`）
 - `PATCH /api/profiles/<uuid>/textures`
 - `POST /api/profiles/<uuid>/bind-skin`
 - `POST /api/profiles/<uuid>/unbind-skin`
@@ -140,6 +151,7 @@ RATE_YGG_AUTH=20/min
 RATE_YGG_JOIN=120/min
 RATE_YGG_HAS_JOINED=300/min
 SECURITY_AUDIT_LOG_LEVEL=INFO
+GAME_PASSWORD_FINGERPRINT_PEPPER=
 YGGDRASIL_TEXTURES_KEYS_DIR=
 YGGDRASIL_TEXTURES_ACTIVE_KEY_ID=default
 YGGDRASIL_TEXTURES_PREVIOUS_KEY_IDS=
